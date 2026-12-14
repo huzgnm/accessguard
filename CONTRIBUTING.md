@@ -1,0 +1,46 @@
+# Contributing to KEMShield
+
+Start with the [local lab](README.md#quick-start). Use synthetic events, a disposable database and a checkout with no staging credentials. The dashboard text is in Vietnamese. When changing setup or user-facing behavior, update both [README.md](README.md) and [README.vi.md](README.vi.md).
+
+## Source tree
+
+| Path | Contents |
+| --- | --- |
+| [gateway](gateway/) | Upstream revision, build-time changes and the Go request hook |
+| [backend/accessguard](backend/accessguard/) | FastAPI routes, authentication, storage, rules, anomaly scoring and parsers |
+| [backend/tests](backend/tests/) | Isolated API, policy and parser tests |
+| [agent](agent/) | File collector and checkpoint handling |
+| [dashboard/src](dashboard/src/) | React and TypeScript interface, SVG charts and styles |
+| [lab](lab/) | Local HTTP origin and the separate employee portal |
+| [scripts](scripts/) | Setup, launcher, verification and source packaging |
+| [deploy](deploy/) | Private staging service and installation templates |
+
+## Development
+
+Run `sh scripts/setup.sh` once from the repository root. It creates `backend/.venv`, installs the dashboard dependencies with `npm ci`, builds the UI and prepares the gateway. Python dependencies come from [requirements.txt](backend/requirements.txt). The [lock file](backend/requirements.lock) records a development environment for comparison.
+
+Start `python3 scripts/lab.py` and wait for the dashboard URL. To work on the UI, open another terminal and run `npm --prefix dashboard run dev`. The Vite server starts on `127.0.0.1:5173` by default and forwards `/api` requests to the local API. The dashboard served on port 8765 uses the last production build.
+
+Edit [gateway/kem.go](gateway/kem.go) or [gateway/prepare.py](gateway/prepare.py) for gateway changes. Stop the lab and run `python3 gateway/prepare.py` to rebuild. It replaces generated configuration and secrets. Changes inside `.runtime/gateway-build/` are overwritten during preparation. When updating the upstream revision, review the source changes, the pinned digest, the patch operations and the notices together.
+
+## Verification
+
+With the lab stopped, check the backend, compile the UI and exercise the local HTTPS path.
+
+```sh
+backend/.venv/bin/python -m pytest -q backend/tests
+npm --prefix dashboard run build
+sh scripts/check-lab.sh
+```
+
+The final command starts the lab, checks the origin response and live proxy event, then stops the processes it started. The [CI workflow](.github/workflows/ci.yml) runs the build, tests and source export on Linux.
+
+For UI changes, start the lab again and run `(cd dashboard && node smoke.mjs)` with Google Chrome installed. Browser screenshots stay under `.runtime/`. Keep the separate staging scenario out of routine local checks.
+
+## Sending changes
+
+Describe the behavior you changed, how to reproduce it locally and which checks you ran. Include a regression test for changes to parsers, policy precedence, expiry or event counting. Use documentation IP addresses and synthetic accounts in examples.
+
+Exclude credentials, private endpoints, runtime files, real access logs and identifying screenshots from commits and issue reports. Check `git diff --cached` before committing. Use [GitHub issues](https://github.com/huzgnm/kemshield/issues) for ordinary bugs and feature requests. Keep sensitive reports out of public issues.
+
+To build a shareable source archive, run `python3 scripts/package.py`. Review its file list when adding a source directory or a new file type. The archive is written to `artifacts/kemshield-source.zip`.

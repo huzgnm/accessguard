@@ -1,0 +1,19 @@
+[Unit]
+Description=KEMShield employee staging portal
+After=network.target
+[Service]
+User=kemportal
+WorkingDirectory=/var/lib/kemportal
+EnvironmentFile=/etc/kemportal/portal.env
+ExecStart=/usr/bin/python3 -B /opt/kemportal/portal.py
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kemportal
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+UMask=0077
+MemoryMax=256M
+[Install]
+WantedBy=multi-user.target

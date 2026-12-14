@@ -1,0 +1,15 @@
+[Unit]
+Description=KEMShield private origin transport
+Wants=network-online.target
+After=network-online.target
+[Service]
+User=kemlink
+ExecStart=/usr/bin/ssh -F /dev/null -NT -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/var/lib/kemlink/known_hosts -i /var/lib/kemlink/id_ed25519 -L 127.0.0.1:18082:127.0.0.1:18082 -R 127.0.0.1:18765:127.0.0.1:8765 kemlink@ORIGIN_HOST
+Restart=always
+RestartSec=6
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+[Install]
+WantedBy=multi-user.target

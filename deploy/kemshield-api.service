@@ -1,0 +1,21 @@
+[Unit]
+Description=KEMShield API and management console
+After=network.target postgresql@17-main.service
+Wants=postgresql@17-main.service
+[Service]
+User=kemshield
+WorkingDirectory=/opt/kemshield/current/backend
+EnvironmentFile=/etc/kemshield/api.env
+Environment=KEM_RUNTIME=/var/lib/kemshield DATABASE_URL=postgresql+psycopg:///kemshield OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/kemshield/venv/bin/python -m uvicorn accessguard.main:app --host 127.0.0.1 --port 8765 --no-access-log --no-proxy-headers
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kemshield
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+UMask=0077
+MemoryMax=1G
+[Install]
+WantedBy=multi-user.target

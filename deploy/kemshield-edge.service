@@ -1,0 +1,21 @@
+[Unit]
+Description=KEMShield balooProxy gateway
+After=network.target kemshield-link.service kemshield-api.service
+Wants=kemshield-link.service kemshield-api.service
+[Service]
+User=kemshield
+WorkingDirectory=/var/lib/kemshield/edge
+ExecStart=/opt/kemshield/kem-edge
+Restart=on-failure
+RestartSec=5
+StandardOutput=null
+StandardError=journal
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kemshield/edge
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+UMask=0077
+MemoryMax=512M
+[Install]
+WantedBy=multi-user.target
