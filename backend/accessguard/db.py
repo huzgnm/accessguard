@@ -7,6 +7,8 @@ from sqlalchemy import (
     String as S,
     create_engine,
     event,
+    inspect,
+    text,
 )
 import os
 
@@ -30,7 +32,7 @@ events = Table(
     meta,
     C("id", I, primary_key=True),
     C("ts", I, index=True),
-    C("ip", S, index=True),
+    C("ip", S),
     C("country", S),
     C("source", S),
     C("site", S),
@@ -39,6 +41,7 @@ events = Table(
     C("user", S),
     C("status", I),
     C("action", S),
+    C("signal", S, server_default=""),
     C("risk", I),
     C("ml", I),
     C("reason", S),
@@ -65,3 +68,23 @@ audit = Table(
     C("detail", S),
 )
 settings = Table("settings", meta, C("key", S, primary_key=True), C("value", S))
+
+# One row per account and address that has signed in successfully.
+familiar = Table(
+    "familiar",
+    meta,
+    C("user", S, primary_key=True),
+    C("ip", S, primary_key=True),
+    C("first", I),
+    C("last", I),
+    C("count", I),
+    C("country", S),
+)
+
+
+def prepare():
+    """Create missing tables and add columns introduced after an earlier install."""
+    meta.create_all(engine)
+    if "signal" not in {c["name"] for c in inspect(engine).get_columns("events")}:
+        with engine.begin() as c:
+            c.execute(text("ALTER TABLE events ADD COLUMN signal VARCHAR DEFAULT ''"))

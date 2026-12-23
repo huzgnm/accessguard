@@ -98,6 +98,12 @@ const kinds: Record<string, string> = {
   account: "Khóa tài khoản",
   trust: "IP tin cậy",
 };
+const signals: Record<string, string> = {
+  sqli: "SQL Injection",
+  xss: "XSS",
+  traversal: "Path traversal",
+  probe: "Dò tệp nhạy cảm",
+};
 const flag = (cc: string) =>
   cc
     ? Array.from(cc, (x) =>
@@ -874,7 +880,7 @@ function App({ who, out }: { who: User; out: () => void }) {
                       <span>Còn {Math.ceil((p.until - d.ts) / 60)} phút</span>
                       <button
                         className="box"
-                        disabled={viewer}
+                        disabled={viewer && p.kind === "trust"}
                         onClick={() => revoke(p)}
                       >
                         Gỡ
@@ -941,7 +947,7 @@ function App({ who, out }: { who: User; out: () => void }) {
                     <p>
                       {demo
                         ? "Chuyển sang Thực tế để chỉnh bộ luật."
-                        : "Chặn tự động áp dụng cho IP chưa được tin cậy, trừ địa chỉ loopback. Thời hạn bắt đầu từ 15 phút."}
+                        : "Chặn tự động áp dụng cho IP chưa được tin cậy, trừ địa chỉ loopback. Thời hạn bắt đầu từ 15 phút, tăng gấp đôi khi tái phạm, tối đa 24 giờ. Khóa tài khoản tự động không ảnh hưởng tới IP quen thuộc của chủ tài khoản."}
                     </p>
                     <form
                       key={mode}
@@ -984,7 +990,7 @@ function App({ who, out }: { who: User; out: () => void }) {
                             name="automatic"
                             defaultChecked={d.config.automatic}
                           />{" "}
-                          Tự động chặn IP
+                          Tự động chặn IP và khóa tạm tài khoản
                         </label>
                         <button className="primary">
                           <Check />
@@ -992,6 +998,29 @@ function App({ who, out }: { who: User; out: () => void }) {
                         </button>
                       </fieldset>
                     </form>
+                  </section>
+                  <section className="panel body">
+                    <h2>Luật đang áp dụng</h2>
+                    {[
+                      ["Dò mật khẩu", `${d.config.threshold} lần sai / 10 phút`],
+                      ["Dò mật khẩu chậm", `${2 * d.config.threshold} lần sai / giờ`],
+                      ["Rải mật khẩu", `${d.config.threshold} tài khoản / giờ`],
+                      ["Tấn công phân tán", `${d.config.threshold} lần sai, từ 2 IP lạ`],
+                      ["Nhồi thông tin đăng nhập", `${3 * d.config.threshold} IP lạ, ${2 * d.config.threshold} tài khoản`],
+                      ["Dò quét đường dẫn", "15 lỗi 404 hoặc 3 tệp nhạy cảm"],
+                      ["SQLi, XSS, traversal", "2 yêu cầu / 10 phút"],
+                      ["Tần suất", `trên ${d.config.limit} yêu cầu / phút`],
+                      ["Trang quản trị từ IP lạ", "3 lần bị từ chối"],
+                      ["Hành vi bất thường", "Isolation Forest kèm IP lạ"],
+                    ].map(([k, v]) => (
+                      <div className="record" key={k}>
+                        <ShieldCheck />
+                        {k}
+                        <div className="spacer" />
+                        {v}
+                      </div>
+                    ))}
+                    <p>IP quen thuộc của tổ chức được nhân đôi ngưỡng đếm.</p>
                   </section>
                   <section className="panel body">
                     <h2>Trạng thái dịch vụ</h2>
@@ -1058,6 +1087,7 @@ function App({ who, out }: { who: User; out: () => void }) {
                   ],
                   ["Quyết định", names[actions.indexOf(event.action)]],
                   ["Lý do", event.reason],
+                  ["Mẫu tấn công", signals[event.signal || ""] || "—"],
                   ["Rủi ro", event.risk + "/100"],
                   ["Isolation Forest", event.ml + "/100"],
                 ].map(([k, v]) => (

@@ -15,6 +15,7 @@ folders = [
     "dashboard/public",
     "gateway",
     "agent",
+    "evaluation",
     "lab",
     "deploy",
     "scripts",
@@ -26,6 +27,10 @@ files = [
     "CONTRIBUTING.md",
     "docs/reference.md",
     "docs/staging.md",
+    "docs/evaluation.md",
+    "Dockerfile",
+    ".dockerignore",
+    "compose.yaml",
     ".github/workflows/ci.yml",
     "LICENSE",
     "NOTICE.md",
@@ -58,6 +63,10 @@ for name in folders:
                 ".sh",
                 ".service",
                 ".txt",
+                ".json",
+                ".csv",
+                ".conf",
+                ".local",
             }
         ):
             files.append(str(f.relative_to(root)))

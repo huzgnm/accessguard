@@ -17,9 +17,12 @@ The API reads its environment at process startup. The local launcher and gateway
 | `KEM_SECURE_COOKIE` | Unset | Set to `1` when the browser reaches the operator API over HTTPS |
 | `TELEGRAM_TOKEN`, `TELEGRAM_CHAT` | Unset | Bot token and destination chat for automatic block notifications |
 | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `ALERT_TO` | Unset | SMTP server, sending account, password and recipient for automatic block notifications |
+| `KEM_RETENTION_DAYS` | `30` | Days before stored events are deleted |
+| `KEM_LOG_TZ` | `Asia/Ho_Chi_Minh` | Time zone of syslog lines that carry no offset. Read by the collector |
+| `KEM_ALLOWED_HOSTS` | Unset | Extra space-separated host names the API accepts, such as a container name |
 | `SMTP_PORT` | `465` | SMTP over implicit TLS |
 
-Configure only the notification channels approved for your data. Automatic block alerts include the reason and IP address. The dashboard indicates whether the required variables are present. Delivery failures go to the API log.
+Configure only the notification channels approved for your data. Alerts include the reason and the address or account. They cover automatic blocks, rule matches while automatic blocking is off, and suspicious sign-ins that were not blocked. Each subject produces at most one message every 15 minutes. The dashboard indicates whether the required variables are present. Delivery failures go to the API log.
 
 To use the default local setup, start in a shell without a service-specific `DATABASE_URL`, `KEM_AGENT_TOKEN` or `KEM_RUNTIME`. The launcher respects a pre-existing token, which can differ from the generated file used by the examples. A separate `KEM_RUNTIME` affects the API only. The local launcher still starts the gateway in the checkout.
 
@@ -48,11 +51,12 @@ To use the default local setup, start in a shell without a service-specific `DAT
 | `source` | Required by the API. One of `proxy`, `app`, `nginx` or `ssh`. The collector derives it from its first argument |
 | `ip` | Required IPv4 or IPv6 address |
 | `site` | Site label, up to 100 characters. Defaults to `localhost` |
-| `method`, `path` | Up to 20 and 180 characters respectively. Defaults are `GET` and `/`. The API strips query strings and fragments |
+| `method`, `path` | Up to 20 and 180 characters respectively. Defaults are `GET` and `/`. The API classifies the query string for attack patterns, then strips it |
 | `user` | Optional account name, up to 80 characters |
 | `status` | Integer from 100 through 599. Defaults to 200 |
 | `decision` | `allow`, `challenge` or `block`. Defaults to `allow`. The overview returns this field as `action` |
 | `country` | Empty or two uppercase letters provided by the source. No GeoIP lookup runs in the lab |
+| `signal` | Attack pattern found by the sender: `sqli`, `xss`, `traversal`, `probe` or empty. The API fills it from `path` when empty |
 | `ts` | Unix seconds, from 0 through 2147483647. Defaults to ingestion time. The agent endpoint rejects times more than 30 seconds in the future |
 
 Status and decision are independent fields. For instance, an Nginx line with status 404 contributes to the HTTP error count. The parser leaves its decision at the default. A proxy event records the forwarding decision and does not capture the origin response status.
@@ -69,11 +73,11 @@ Use the [one-record example](../README.md#import-an-application-event) for a fir
 | --- | --- | --- |
 | `app` | One JSON object per line. The input object can supply its own `site` | `ts` if present, otherwise ingestion time |
 | `nginx` | Access log with client address, bracketed date, quoted HTTP request and status | Date and offset parsed from the line |
-| `ssh` | Accepted or failed password and public key messages from sshd | Ingestion time, even when reading an old log |
+| `ssh` | Accepted or failed sign-in messages from sshd, including folded `message repeated` lines | Parsed from classic or ISO syslog stamps, otherwise ingestion time |
 
-The collector starts at the beginning of the file unless a matching checkpoint exists. A checkpoint records the source format, resolved path, inode and byte offset. The collector restarts from the beginning after replacement or truncation. In follow mode it waits for a newline before processing the final record. Unrecognized lines may be skipped.
+The collector starts at the beginning of the file unless a matching checkpoint exists. A checkpoint records the source format, resolved path, inode and byte offset. After a rename rotation it finishes `FILE.1` before the new file. It restarts from the beginning after truncation. In follow mode it waits and retries while the API is unavailable. In follow mode it waits for a newline before processing the final record. Unrecognized lines may be skipped.
 
-Use a separate checkpoint for each file. A crash after submission but before saving the offset may cause duplicate events. Import historical logs with automatic blocking disabled, especially when the parser assigns the current time.
+Use a separate checkpoint for each file. A crash after submission but before saving the offset may cause duplicate events. Events older than five minutes never cause a block, so historical logs are safe to import. They still teach the service which addresses each account uses.
 
 ## Application decisions
 
@@ -103,27 +107,54 @@ The application must still verify credentials, decide how to handle an unavailab
 
 ## Rules and scoring
 
-The service groups events by IP across sites and sources. Change the live settings in **Cài đặt** as an administrator.
+The [engine](../backend/accessguard/detection/engine.py) keeps sliding windows in memory and restores the last hour from the database at startup. Run a single API process. Time comes from the events, so a replayed log gives the same result as live traffic. Change the settings in **Cài đặt** as an administrator.
 
-| Setting | Initial value | Condition |
+| Setting | Initial value | Use |
 | --- | --- | --- |
-| `threshold` | `5` | At least this many `app` or `ssh` events with status 401 during the previous 600 seconds. Range 2 to 50 |
-| `limit` | `60` | More than this many events from one address during the previous 60 seconds. Range 10 to 10,000 |
-| `automatic` | `false` | Enable automatic IP blocks when either condition is met |
+| `threshold` (T) | `5` | Base count for the sign-in rules. Range 2 to 50 |
+| `limit` | `60` | Requests per address per minute. Range 10 to 10,000 |
+| `automatic` | `false` | Apply the blocks and account locks the rules recommend |
 
-An automatic block requires a triggering event from the last 30 seconds. Loopback, trusted addresses and addresses already blocked are excluded. A first block lasts 15 minutes. Subsequent automatic blocks double the duration up to 1,440 minutes. The service stores the repeat count in the database. Manual policies use the duration chosen by the operator.
+| Rule | Condition | Result |
+| --- | --- | --- |
+| Password guessing | T failed sign-ins from one address in 10 minutes | Block address |
+| Slow guessing | 2T failed sign-ins from one address in an hour | Block address |
+| Password spraying | Failures on T accounts from one address in an hour | Block address |
+| Distributed attack | T failures on one account from at least two unfamiliar addresses in 10 minutes | Block those addresses, lock account |
+| Account under pressure | 2T failures on one account from unfamiliar addresses in 10 minutes | Lock account |
+| Credential stuffing | 3T unfamiliar failing addresses and 2T accounts in 10 minutes | Block those addresses |
+| Path scanning | 15 distinct paths with status 404, or 3 sensitive files, in 10 minutes | Block address |
+| SQL injection, XSS, traversal | Two matching requests in 10 minutes. One match raises an alert | Block address |
+| Request rate | More than `limit` requests in a minute | Block address |
+| Admin pages | Three refused requests under `/admin` from an unfamiliar address in 10 minutes | Block address |
+| Abnormal account behaviour | Isolation Forest outlier, plus an unfamiliar address, plus a new country or three wrong guesses | Block address |
 
-A trusted IP takes precedence over an account lock in the application decision API. An address cannot have both an active IP block and a trust entry. Remove the current entry before changing its type. A trust entry never disables the independent checks inside balooProxy.
+An address is familiar to an account when a successful sign-in from it is at least 12 hours old. Accounts without such history raise no unfamiliar-address alerts. Addresses familiar to anyone in the organisation, such as an office NAT, get twice the count in the guessing, spraying, scanning and rate rules. Copies of one request logged by both nginx and the gateway count once.
 
-The [scoring model](../backend/accessguard/detection/model.py) uses event volume, authentication failures, HTTP 404 responses and an off-hours flag. For application and SSH events, working hours run from 08:00 up to 18:00 UTC+7. The service trains an Isolation Forest on 7,000 synthetic samples at startup using seed 149. The `ml` field is the rounded negative value of `score_samples` multiplied by 100. The `risk` field also weights rule hits and the recorded decision. Neither field is a calibrated attack probability.
+An automatic block requires an event from the last five minutes. Loopback and trusted addresses are excluded. A first block lasts 15 minutes and each repeat within seven days doubles it, up to 1,440 minutes. Lifting a block resets the counters behind it. Manual policies use the duration chosen by the operator.
+
+An automatic account lock does not apply to addresses familiar to that account. An operator's lock applies everywhere except trusted addresses. A trusted IP takes precedence over both in the application decision API. An address cannot have both an active IP block and a trust entry. Remove the current entry before changing its type. A trust entry never disables the independent checks inside balooProxy.
+
+The patterns in [signatures.json](../backend/accessguard/detection/signatures.json) are shared by the API and the gateway. Rebuild the gateway after changing them.
+
+The [Isolation Forest](../backend/accessguard/detection/model.py) reads eight features of the last ten minutes: requests in the last minute, requests, distinct paths, 404 responses, failed sign-ins, failed accounts, sensitive pages and an off-hours flag (before 07:00, from 19:00 or on Sunday, UTC+7). It is fitted at startup from 8,000 normal windows in `baseline.csv`. A file with the same name in `KEM_RUNTIME` takes precedence. The outlier cutoff is the 99.5th percentile of the training scores. The `ml` field is the negative value of `score_samples` multiplied by 100. Neither `ml` nor `risk` is a calibrated attack probability.
+
+## Host firewall
+
+`agent/enforce.py` copies the blocklist into an nftables set on a Linux host. Run it as root and name your own address with `--never` so a mistake cannot lock you out. Each entry carries its own timeout. Use `--dry-run` to print the commands without applying them.
+
+```sh
+sudo KEM_AGENT_TOKEN="$KEM_AGENT_TOKEN" python3 agent/enforce.py --never 192.0.2.10
+```
 
 ## Dashboard API
 
-The dashboard uses an operator session cookie in staging. For requests that change state, it also sends `X-Kem: dashboard`. Viewers can inspect data and end their own sessions. Only administrators can modify policies or settings.
+The dashboard uses an operator session cookie in staging. For requests that change state, it also sends `X-Kem: dashboard`. Viewers can inspect data, lift IP blocks and account locks, and end their own sessions. Only administrators can add policies, remove trust entries or change settings.
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/health` | Check that the API can query its database. A ready API alone does not establish that the gateway or origin is up |
+| `GET /api/agent/blocklist` | List blocked addresses with their end times. Uses the agent key |
 | `GET /api/session` | Read the current operator profile or an empty object |
 | `POST /api/login`, `POST /api/logout` | Start or end an operator session |
 | `GET /api/overview` | Read events, aggregates, policies, audit history, service state and live rule settings |
@@ -150,4 +181,4 @@ Each `series` row contains the interval start in Unix seconds followed by the co
 | Agent returns 403 or 422 | Check the API and collector token match for 403. For 422 check field limits and timestamps. A batch larger than 1,000 returns 413 |
 | The overview shows `dropped: true` | The gateway's 4,096-entry queue filled at least once. Treat recorded counts as incomplete. The `.runtime/edge/overflow` marker persists until an operator clears it after review |
 
-The gateway emits IP addresses, method, host, escaped path, decision and timestamp. Query strings are omitted from its event stream. Paths and other service logs can still contain identifying data. Restrict access to the runtime directory and define retention, rotation and backup procedures before using real logs.
+The gateway emits IP addresses, method, host, escaped path, decision, attack tag and timestamp. Query strings are omitted from its event stream. Paths and other service logs can still contain identifying data. Restrict access to the runtime directory and define retention, rotation and backup procedures before using real logs.

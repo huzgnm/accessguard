@@ -36,7 +36,7 @@ The optional [upload helper](../scripts/push-edge.sh) relies on an operator-supp
 | Account | Scope |
 | --- | --- |
 | `admin` | Read events and audit history, add or remove policies and update thresholds |
-| `viewer` | Read dashboard data without changing policies or settings |
+| `viewer` | Read dashboard data and lift IP blocks or account locks. Cannot add policies, remove trust entries or change settings |
 | `employee` | Sign in to the sample portal and submit a support ticket |
 
 Dashboard sessions live in the API process for up to eight hours and end on process restart. Use a single API worker with the current session store and event reader. The sample portal keeps its own sessions for one hour. An account lock affects the next sign-in. It does not invalidate a previously issued portal session.
@@ -46,7 +46,7 @@ For an acceptance check, verify the following in a dedicated test environment.
 - The dashboard prompts for authentication. Its live overview reports PostgreSQL, an active gateway heartbeat and a reachable portal.
 - A test employee can sign in, create a ticket, sign out and see the ticket after signing back in.
 - A temporary account policy denies a new sign-in. Removing it restores access. The audit log names the operator for both changes.
-- A viewer can inspect events and cannot change settings or policies.
+- A viewer can inspect events and lift a block, and cannot add policies or change settings.
 
 [dashboard/staging.mjs](../dashboard/staging.mjs) automates this scenario using Google Chrome. It reads private local fixtures, can write a support ticket and temporarily changes a live policy. Keep it separate from the local smoke test and CI.
 

@@ -1,12 +1,12 @@
 # KEMShield
 
-[English](README.md) · [Cấu hình và API](docs/reference.md) · [Triển khai thử nghiệm](docs/staging.md) · [Đóng góp mã nguồn](CONTRIBUTING.md)
+[English](README.md) · [Cấu hình và API](docs/reference.md) · [Kết quả đánh giá](docs/evaluation.md) · [Triển khai thử nghiệm](docs/staging.md) · [Đóng góp mã nguồn](CONTRIBUTING.md)
 
 KEMShield là dự án reverse proxy tầng ứng dụng (L7) và giám sát truy cập. Dự án dùng [balooProxy](https://github.com/41Baloo/balooProxy) để xác minh yêu cầu HTTP và giới hạn tần suất. Bảng quản trị tập hợp quyết định của proxy, kết quả xác thực của ứng dụng và lịch sử thay đổi chính sách.
 
 Ví dụ, một lần đăng nhập có thể tạo hai dòng nhật ký. Proxy ghi `allow` khi chuyển tiếp yêu cầu. Ứng dụng ghi `401` nếu thông tin đăng nhập sai. Xem cả hai dòng giúp người vận hành xác định yêu cầu đã đi đến đâu và cần điều chỉnh chính sách ở lớp nào.
 
-Bản hiện tại dùng để chạy trên máy cá nhân hoặc thử nghiệm trong mạng riêng. Gateway chỉ phục vụ tên miền `localhost`. Dự án chưa có số liệu đo khả năng chịu tải DDoS hoặc tỷ lệ chặn nhầm.
+Bản hiện tại dùng để chạy trên máy cá nhân hoặc thử nghiệm trong mạng riêng. Gateway chỉ phục vụ tên miền `localhost`. Dự án có [số liệu phát hiện và chặn nhầm trên nhật ký giả lập](docs/evaluation.md), chưa đo khả năng chịu tải DDoS.
 
 ## Chạy thử
 
@@ -82,19 +82,34 @@ Mở **Chính sách**, chọn **Thêm chính sách**, nhập đối tượng, l�
 | Khóa tài khoản (`account`) | Ứng dụng gọi API có thể từ chối lần đăng nhập mới của tài khoản. Phiên đã đăng nhập vẫn hoạt động |
 | IP tin cậy (`trust`) | API cho phép IP này kể cả khi tài khoản đang bị khóa. Bộ luật tự động bỏ qua IP tin cậy. balooProxy vẫn áp dụng các quy tắc riêng |
 
-Tự động chặn IP **mặc định tắt**. Hai ngưỡng ban đầu là từ 5 lần xác thực thất bại của ứng dụng hoặc SSH trong 10 phút, hoặc trên 60 sự kiện từ cùng một IP trong một phút. Mỗi lần bị tự động chặn tiếp theo, thời hạn tăng gấp đôi, tối đa 24 giờ. Xem [chi tiết bộ luật](docs/reference.md#rules-and-scoring) trước khi bật trong **Cài đặt**.
+Tự động chặn **mặc định tắt**. Bật trong **Cài đặt** sau khi xem [chi tiết bộ luật](docs/reference.md#rules-and-scoring). Bộ luật nhận diện dò mật khẩu, rải mật khẩu, tấn công phân tán, nhồi thông tin đăng nhập, dò quét đường dẫn, SQL Injection, XSS, path traversal, vượt tần suất và dò trang quản trị. Mỗi lần tái phạm trong 7 ngày, thời hạn chặn tăng gấp đôi từ 15 phút, tối đa 24 giờ.
 
-Mô hình Isolation Forest được huấn luyện trên 7.000 mẫu hoạt động giả lập để hỗ trợ xếp hạng rủi ro. Điểm bất thường không biểu thị xác suất tấn công. Quyết định chặn tự động dựa vào các ngưỡng của bộ luật.
+Khóa tài khoản tự động chỉ chặn đăng nhập từ IP lạ. Chủ tài khoản vẫn vào được từ địa chỉ đã đăng nhập thành công ít nhất 12 giờ trước đó, nên kẻ tấn công không thể cố tình nhập sai để khóa người khác. Khóa do quản trị viên đặt thì áp dụng ở mọi nơi. Vai trò `viewer` được gỡ chặn nhưng không được thêm chính sách hoặc sửa bộ luật.
+
+Isolation Forest học từ 8.000 cửa sổ hoạt động bình thường. Điểm bất thường không biểu thị xác suất tấn công và không tự chặn. Hệ thống chỉ chặn khi điểm này đi kèm IP lạ và ít nhất một dấu hiệu khác của tài khoản (quốc gia lạ hoặc vừa đoán sai từ 3 lần).
 
 ## Cấu hình và vận hành
 
-Trình khởi chạy tạo khóa agent và dùng SQLite tại `.runtime/kem.db`. Bước cài đặt tạo chứng thư tự ký và tệp cấu hình gateway. Chạy lại bước này sẽ tạo lại cấu hình gateway cùng các khóa bí mật trong đó. Lưu riêng những thay đổi cần giữ.
+Trình khởi chạy tạo khóa agent và dùng SQLite tại `.runtime/kem.db`. Bước cài đặt tạo chứng thư tự ký và tệp cấu hình gateway. Chạy lại bước này giữ nguyên chứng thư và cấu hình đang có.
 
 - [Cấu hình và API](docs/reference.md) trình bày biến môi trường, PostgreSQL, cảnh báo, định dạng sự kiện, các API và cách xử lý lỗi thường gặp.
 - [Môi trường thử nghiệm riêng](docs/staging.md) mô tả sơ đồ hai máy, vai trò người dùng, dịch vụ systemd và điều kiện để chạy cổng nhân viên mẫu.
 - [Hướng dẫn đóng góp](CONTRIBUTING.md) giới thiệu cấu trúc mã nguồn, quy trình phát triển và cách kiểm tra thay đổi.
 
-Khi hàng đợi đầy, gateway có thể bỏ sót sự kiện. Nhật ký và cơ sở dữ liệu chưa có cơ chế tự dọn theo thời hạn. Trước khi dùng dữ liệu thật, cần xác định ai có quyền xem địa chỉ IP, tên tài khoản, đường dẫn và thời gian lưu các trường này. Bản tích hợp hiện tại không sửa tường lửa hệ điều hành, khóa tài khoản hệ thống hoặc bảo vệ đường truyền khi băng thông đã bão hòa.
+Khi hàng đợi đầy, gateway có thể bỏ sót sự kiện. Sự kiện trong cơ sở dữ liệu tự xóa sau 30 ngày (`KEM_RETENTION_DAYS`), tệp sự kiện của gateway xoay vòng ở 64 MB. Trước khi dùng dữ liệu thật, cần xác định ai có quyền xem địa chỉ IP, tên tài khoản, đường dẫn và thời gian lưu các trường này. Trên Linux có thể chạy [agent/enforce.py](agent/enforce.py) để đưa danh sách chặn vào nftables. Dự án không khóa tài khoản hệ thống hoặc bảo vệ đường truyền khi băng thông đã bão hòa.
+
+## Trình diễn với công ty giả lập
+
+`evaluation/live.py` ghi nhật ký của 50 nhân viên cùng các đợt tấn công theo thời gian thực. Công cụ chỉ ghi tệp, không gửi lưu lượng mạng. Khi lab đang chạy và đã bật tự động chặn, mở bốn cửa sổ dòng lệnh, mỗi cửa sổ đặt `KEM_AGENT_TOKEN` như trên.
+
+```sh
+backend/.venv/bin/python agent/collect.py nginx .runtime/live/access.log --follow
+backend/.venv/bin/python agent/collect.py ssh .runtime/live/auth.log --follow
+backend/.venv/bin/python agent/collect.py app .runtime/live/portal.jsonl --follow
+backend/.venv/bin/python evaluation/live.py .runtime/live --minutes 6
+```
+
+[compose.yaml](compose.yaml) chạy cùng kịch bản với PostgreSQL trong Docker. Xem lệnh ở đầu tệp.
 
 ## Kiểm thử
 

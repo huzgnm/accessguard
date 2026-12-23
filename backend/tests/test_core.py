@@ -1,4 +1,5 @@
 import os, json, time, tempfile, sys
+from datetime import datetime, timezone
 from pathlib import Path
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, update
@@ -9,12 +10,17 @@ sandbox = tempfile.TemporaryDirectory()
 os.environ.update(
     KEM_RUNTIME=sandbox.name, KEM_AGENT_TOKEN="test-run-only", KEM_LOCAL_DEMO="1"
 )
+# Set KEM_TEST_DATABASE to an empty PostgreSQL database to run the same tests there.
 os.environ.pop("DATABASE_URL", None)
+if os.getenv("KEM_TEST_DATABASE"):
+    os.environ["DATABASE_URL"] = os.environ["KEM_TEST_DATABASE"]
 from accessguard import main as m
-from accessguard.parsers.logs import parse
+from accessguard.parsers.logs import expand, parse
+from accessguard.parsers.tail import Tail
+from accessguard.schema import Entry
+from accessguard.detection.signatures import inspect
 from accessguard import auth
-from accessguard.db import EDGE, meta, engine, rules
-from accessguard import demo
+from accessguard.db import EDGE, meta, engine, prepare, rules, settings
 
 ui = {"x-kem": "dashboard"}
 agent = {"x-agent-key": "test-run-only"}
@@ -22,7 +28,7 @@ agent = {"x-agent-key": "test-run-only"}
 
 @pytest.fixture
 def client():
-    meta.create_all(engine)
+    prepare()
     with engine.begin() as c:
         for table in meta.sorted_tables:
             c.execute(delete(table))
@@ -168,10 +174,12 @@ def test_cursor(client):
 
 def test_parsers():
     assert (
-        parse(
-            '192.0.2.12 - - [14/Dec/2026:01:55:36 +0700] "GET /home?private=1 HTTP/1.1" 200 123',
-            "nginx",
-        )["path"]
+        Entry(
+            **parse(
+                '192.0.2.12 - - [14/Dec/2026:01:55:36 +0700] "GET /home?private=1 HTTP/1.1" 200 123',
+                "nginx",
+            )
+        ).path
         == "/home"
     )
     assert (
@@ -191,3 +199,255 @@ def test_parsers():
         "source": "app",
         "ip": "192.0.2.1",
     }
+
+
+def config(client, **values):
+    body = {"automatic": True, "limit": 60, "threshold": 5, **values}
+    assert client.put("/api/config", headers=ui, json=body).is_success
+
+
+def send(client, *batch):
+    r = client.post("/api/agent/events", headers=agent, json=list(batch))
+    assert r.is_success, r.text
+
+
+def login(ip, user="sample", ok=False, **extra):
+    return dict(
+        source="app",
+        ip=ip,
+        path="/login",
+        user=user,
+        status=200 if ok else 401,
+        **extra,
+    )
+
+
+def policies(client):
+    found = client.get("/api/overview?mode=live").json()["policies"]
+    return {(p["kind"], p["target"]): p for p in found}
+
+
+def allowed(client, ip, user=""):
+    return client.get(
+        "/api/agent/decision", params=dict(ip=ip, user=user), headers=agent
+    ).json()["allow"]
+
+
+def test_single_mistake_is_not_high_risk(client):
+    send(client, login("192.0.2.30", decision="block"))
+    item = client.get("/api/overview?mode=live").json()["items"][0]
+    assert item["risk"] < 50 and item["reason"] == "Xác thực thất bại"
+
+
+def test_owner_survives_a_deliberate_lockout(client):
+    config(client)
+    home, day = "198.51.100.7", 86400
+    send(client, login(home, "owner", True, ts=int(time.time()) - 2 * day))
+    send(client, *[login(f"203.0.113.{i % 3 + 1}", "owner") for i in range(12)])
+    found = policies(client)
+    assert found["account", "owner"]["actor"] == "Bộ luật"
+    assert not allowed(client, "203.0.113.99", "owner")
+    assert allowed(client, home, "owner")
+    # An operator's lock has no such exception.
+    pid = found["account", "owner"]["id"]
+    assert client.delete(f"/api/policies/live/{pid}", headers=ui).is_success
+    assert client.post(
+        "/api/policies/live",
+        headers=ui,
+        json=dict(kind="account", target="owner", reason="Nghỉ việc"),
+    ).is_success
+    assert not allowed(client, home, "owner")
+
+
+def test_familiar_addresses_survive_a_restart(client):
+    config(client)
+    home = "198.51.100.8"
+    send(client, login(home, "owner", True, ts=int(time.time()) - 2 * 86400))
+    m.recall()
+    assert m.brain.known("owner", home, m.now())
+    assert not m.brain.known("owner", "203.0.113.5", m.now())
+
+
+def test_guessing_the_password_does_not_make_an_address_familiar(client):
+    send(client, login("198.51.100.9", "owner", True, ts=int(time.time()) - 2 * 86400))
+    send(client, login("203.0.113.5", "owner", True))
+    assert not m.brain.known("owner", "203.0.113.5", m.now())
+    item = client.get("/api/overview?mode=live").json()["items"][0]
+    assert item["reason"] == "Đăng nhập từ IP lạ"
+
+
+def test_trusted_and_loopback_are_never_blocked(client):
+    config(client)
+    assert client.post(
+        "/api/policies/live",
+        headers=ui,
+        json=dict(kind="trust", target="192.0.2.40", reason="Quản trị"),
+    ).is_success
+    for ip in ("192.0.2.40", "127.0.0.1", "::ffff:127.0.0.1"):
+        send(client, *[login(ip)] * 20)
+    assert not [k for k in policies(client) if k[0] == "ip"]
+
+
+def test_blocks_double_and_every_change_is_audited(client):
+    config(client)
+    for minutes in (15, 30, 60):
+        send(client, *[login("192.0.2.41")] * 5)
+        p = policies(client)["ip", "192.0.2.41"]
+        assert p["until"] - p["created"] == minutes * 60
+        assert client.delete(f"/api/policies/live/{p['id']}", headers=ui).is_success
+        # Lifting a block also resets the counters that caused it.
+        send(client, login("192.0.2.41"))
+        assert ("ip", "192.0.2.41") not in policies(client)
+        m.brain.pardon("ip", "192.0.2.41")
+    log = [a["detail"] for a in client.get("/api/overview?mode=live").json()["audit"]]
+    assert sum(d.startswith("Chặn IP") for d in log) == 3
+    assert sum(d.startswith("Gỡ chính sách") for d in log) == 3
+
+
+def test_old_events_never_block(client):
+    config(client)
+    send(client, *[login("192.0.2.42", ts=int(time.time()) - 3600)] * 9)
+    assert not policies(client)
+
+
+def test_attack_signatures(client):
+    config(client)
+    send(client, *[dict(source="nginx", ip="192.0.2.43", path="/s?q=1%27%20UNION%20SELECT%201--")] * 2)  # fmt: skip
+    item = client.get("/api/overview?mode=live").json()["items"][0]
+    assert (item["path"], item["signal"]) == ("/s", "sqli")
+    assert ("ip", "192.0.2.43") in policies(client)
+    for target, tag in {
+        "/a?q=%2527%20or%20%25271%2527=%25271": "sqli",
+        "/a?q=<img src=x onerror=alert(1)>": "xss",
+        "/a?f=..%2f..%2fetc/passwd": "traversal",
+        "/.git/config": "probe",
+        "/search?q=O%27Brien": "",
+        "/search?q=select+phòng+họp": "",
+        "/search?q=1+or+2+ngày": "",
+        "/search?q=../": "",
+        "/search?q=/.env": "",
+    }.items():
+        assert inspect(target) == tag, target
+
+
+def test_nginx_and_gateway_copies_count_once(client):
+    config(client, limit=10)
+    one = dict(ip="192.0.2.44", path="/a")
+    send(client, *[dict(one, source=s) for s in ("proxy", "nginx") for _ in range(10)])
+    assert not policies(client)
+    send(client, dict(one, source="nginx"))
+    assert ("ip", "192.0.2.44") in policies(client)
+
+
+def test_account_names_cannot_forge_an_ssh_source():
+    line = "sshd[1]: Failed password for invalid user a from 10.0.0.1 port 1 ssh2 from 203.0.113.66 port 22 ssh2"
+    assert parse(line, "ssh")["ip"] == "203.0.113.66"
+    folded = "Dec 14 01:00:00 h sshd[1]: message repeated 3 times: [ Failed password for root from 203.0.113.66 port 22 ssh2]"
+    assert len(expand(folded, "ssh")) == 3
+    modern = "2026-12-14T01:00:00.123+07:00 h sshd[1]: Accepted publickey for a from 192.0.2.1 port 2 ssh2: ED25519 SHA256:x"
+    wanted = datetime(2026, 12, 13, 18, tzinfo=timezone.utc).timestamp()
+    assert parse(modern, "ssh")["ts"] == wanted
+    evil = (
+        '203.0.113.5 - [x [14/Dec/2026:01:55:36 +0700] "GET /a HTTP/1.1" 200 1 "-" "-"'
+    )
+    assert parse(evil, "nginx")["path"] == "/a"
+
+
+def test_bad_lines_do_not_stall_the_reader(client):
+    f = EDGE / "traffic.jsonl"
+    try:
+        f.write_text('5\n[]\nnull\n{"ip":{}}\nxx\n{"ip":"192.0.2.50","path":"/ok"}\n')
+        m.upkeep()
+        assert client.get("/api/overview?mode=live").json()["items"][0]["path"] == "/ok"
+    finally:
+        f.unlink(missing_ok=True)
+
+
+def test_rotation_keeps_every_line(tmp_path):
+    f = tmp_path / "a.log"
+    f.write_text("1\n2\n")
+    tail = Tail(f)
+    assert tail.read(1) == [b"1\n"]
+    f.rename(tmp_path / "a.log.1")
+    f.write_text("3\n4")
+    lines = tail.read(9) + tail.read(9)
+    assert lines == [b"2\n", b"3\n"]
+    f.write_text("")
+    f.write_text("5\n")
+    tail.pos = 99
+    assert tail.read(9) == [b"5\n"]
+
+
+def test_failed_write_leaves_memory_consistent(client, monkeypatch):
+    config(client)
+    send(client, *[login("192.0.2.60")] * 2)
+    monkeypatch.setattr(m, "sync", lambda c: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        send(client, *[login("192.0.2.60")] * 2)
+    monkeypatch.undo()
+    send(client, *[login("192.0.2.60")] * 2)
+    assert not policies(client)
+
+
+def test_monitoring_staff_may_only_lift_blocks(client):
+    made = {}
+    for kind, target in [("ip", "192.0.2.61"), ("trust", "192.0.2.62")]:
+        body = dict(kind=kind, target=target, reason="Thử nghiệm")
+        assert client.post("/api/policies/live", headers=ui, json=body).is_success
+        made[kind] = policies(client)[kind, target]["id"]
+    try:
+        auth.profiles.write_text(json.dumps({"viewer": auth.account("v", "viewer")}))
+        # No administrator in the file must not break the login page.
+        bad = {"user": "nobody", "password": "x"}
+        assert client.post("/api/login", headers=ui, json=bad).status_code == 401
+        good = {"user": "viewer", "password": "v"}
+        assert client.post("/api/login", headers=ui, json=good).is_success
+        assert (
+            client.post("/api/policies/live", headers=ui, json=body).status_code == 403
+        )
+        assert client.delete(f"/api/policies/live/{made['trust']}", headers=ui).status_code == 403  # fmt: skip
+        assert client.delete(f"/api/policies/live/{made['ip']}", headers=ui).is_success
+    finally:
+        auth.profiles.unlink(missing_ok=True)
+
+
+def test_failures_on_one_operator_do_not_lock_the_others(client):
+    try:
+        auth.attempts.clear()
+        auth.profiles.write_text(json.dumps({"admin": auth.account("a", "admin")}))
+        wrong = {"user": "guest", "password": "x"}
+        codes = [client.post("/api/login", headers=ui, json=wrong).status_code for _ in range(11)]  # fmt: skip
+        assert codes == [401] * 10 + [429]
+        right = {"user": "admin", "password": "a"}
+        assert client.post("/api/login", headers=ui, json=right).is_success
+    finally:
+        auth.attempts.clear()
+        auth.profiles.unlink(missing_ok=True)
+
+
+def test_retention(client, monkeypatch):
+    monkeypatch.setenv("KEM_RETENTION_DAYS", "1")
+    old = int(time.time()) - 3 * 86400
+    send(client, login("192.0.2.70", ts=old), login("192.0.2.70"))
+    with engine.begin() as c:
+        m.store(c, "_strike:ip:192.0.2.71", [3, old - 10 * 86400])
+        m.store(c, "_strike:ip:192.0.2.72", [3, int(time.time())])
+    m.clean()
+    with engine.connect() as c:
+        assert c.scalar(m.select(m.func.count()).select_from(m.events)) == 1
+        keys = set(c.scalars(m.select(settings.c.key)))
+    assert "_strike:ip:192.0.2.71" not in keys and "_strike:ip:192.0.2.72" in keys
+
+
+def test_firewall_plan():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agent"))
+    import enforce
+
+    net = enforce.ipaddress.ip_network("192.0.2.10/32")
+    raw = {"192.0.2.1": 100, "2001:db8::1": 100, "192.0.2.10": 100, "127.0.0.1": 100, "x; flush": 9}  # fmt: skip
+    want = enforce.usable(raw, [net])
+    assert [str(i) for i in want] == ["192.0.2.1", "2001:db8::1"]
+    script = enforce.plan({}, want, 40)
+    assert "blocked4 { 192.0.2.1 timeout 60s }" in script and "blocked6" in script
+    assert enforce.plan(want, want, 40) == ""
+    assert enforce.plan(want, {}, 40).count("delete element") == 2

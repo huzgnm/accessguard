@@ -2,6 +2,9 @@ import os, smtplib, ssl, logging
 from email.message import EmailMessage
 import httpx
 
+# httpx logs full URLs at INFO, and the Telegram URL contains the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 
 def channels():
     return {

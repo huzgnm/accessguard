@@ -1,56 +1,57 @@
-"""Anomaly scores for aggregated activity windows. No network traffic is generated."""
+"""Isolation Forest over ten-minute activity windows of normal traffic.
 
+The repository stores the training windows, not a pickled model. Fitting takes well under
+a second, works across scikit-learn versions and never loads executable data. A baseline
+built from an organisation's own logs in $KEM_RUNTIME/baseline.csv takes precedence.
+"""
+
+import csv, os
 from functools import lru_cache
+from pathlib import Path
 import numpy as np
 from sklearn.ensemble import IsolationForest
 
+FEATURES = [
+    "minute", "volume", "paths", "missing", "failures", "accounts", "sensitive", "off_hours",
+]  # fmt: skip
+BUNDLED = Path(__file__).with_name("baseline.csv")
+QUANTILE = 0.995
 
-@lru_cache
+
+def baseline():
+    root = Path(__file__).resolve().parents[3]
+    custom = Path(os.getenv("KEM_RUNTIME", root / ".runtime")) / "baseline.csv"
+    return custom if custom.is_file() else BUNDLED
+
+
+def transform(rows):
+    return np.log1p(np.asarray(rows, dtype=float).reshape(-1, len(FEATURES)))
+
+
+@lru_cache(maxsize=1)
 def train():
-    rng = np.random.default_rng(149)
-    # 14 simulated days, 50 profiles, one window per active hour.
-    n = 14 * 50 * 10
-    samples = np.column_stack(
-        (
-            rng.poisson(8, n),
-            rng.binomial(3, 0.055, n),
-            rng.binomial(5, 0.12, n),
-            rng.binomial(1, 0.08, n),
-        )
-    )
-    return IsolationForest(n_estimators=80, random_state=149, contamination=0.02).fit(
-        samples
-    )
+    """Return the fitted forest and the score exceeded by 0.5% of normal windows."""
+    with baseline().open(newline="") as f:
+        reader = csv.reader(f)
+        if next(reader) != FEATURES:
+            raise ValueError("Tệp baseline không đúng định dạng")
+        rows = transform([[int(v) for v in row] for row in reader])
+    forest = IsolationForest(n_estimators=100, max_samples=512, random_state=149)
+    forest.fit(rows)
+    return forest, float(np.quantile(-forest.score_samples(rows), QUANTILE))
 
 
-@lru_cache(maxsize=8192)
-def anomaly(volume, failures, errors, off_hours):
-    return round(
-        -100 * train().score_samples([[volume, failures, errors, off_hours]])[0]
-    )
+def score(vectors):
+    if not vectors:
+        return [], 1.0
+    forest, cutoff = train()
+    unique, inverse = np.unique(np.asarray(vectors), axis=0, return_inverse=True)
+    values = -forest.score_samples(transform(unique))
+    return values[inverse.ravel()].tolist(), cutoff
 
 
-def assess(volume, failures, errors, off_hours, decision, threshold=5, limit=60):
-    score = anomaly(
-        min(volume, 100), min(failures, 20), min(errors, 20), int(off_hours)
-    )
-    risk = min(
-        100, max(0, score - 45) + failures * 12 + errors * 4 + int(off_hours) * 10
-    )
-    if decision == "block":
-        return max(90, risk), score, "Chặn tại proxy"
-    if failures >= threshold:
-        return max(85, risk), score, "Đăng nhập sai liên tiếp"
-    if volume > limit:
-        return max(80, risk), score, "Vượt giới hạn tần suất"
-    if errors >= 8:
-        return max(70, risk), score, "Nhiều lỗi HTTP"
-    if decision == "challenge":
-        return max(45, risk), score, "Xác minh trình duyệt"
-    if failures:
-        return max(35, risk), score, "Xác thực thất bại"
-    if off_hours:
-        return max(40, risk), score, "Đăng nhập ngoài giờ"
-    if score >= 68:
-        return max(55, risk), score, "Hành vi bất thường"
-    return risk, score, "Truy cập hợp lệ"
+def save(path, vectors):
+    with Path(path).open("w", newline="") as f:
+        out = csv.writer(f, lineterminator="\n")
+        out.writerow(FEATURES)
+        out.writerows(vectors)

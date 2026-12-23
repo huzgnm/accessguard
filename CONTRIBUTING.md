@@ -9,7 +9,8 @@ Start with the [local lab](README.md#quick-start). Use synthetic events, a dispo
 | [gateway](gateway/) | Upstream revision, build-time changes and the Go request hook |
 | [backend/accessguard](backend/accessguard/) | FastAPI routes, authentication, storage, rules, anomaly scoring and parsers |
 | [backend/tests](backend/tests/) | Isolated API, policy and parser tests |
-| [agent](agent/) | File collector and checkpoint handling |
+| [agent](agent/) | File collector, checkpoint handling and the nftables enforcer |
+| [evaluation](evaluation/) | Labelled log generator, replay, Fail2ban comparison, benchmark and live demo |
 | [dashboard/src](dashboard/src/) | React and TypeScript interface, SVG charts and styles |
 | [lab](lab/) | Local HTTP origin and the separate employee portal |
 | [scripts](scripts/) | Setup, launcher, verification and source packaging |
@@ -21,7 +22,7 @@ Run `sh scripts/setup.sh` once from the repository root. It creates `backend/.ve
 
 Start `python3 scripts/lab.py` and wait for the dashboard URL. To work on the UI, open another terminal and run `npm --prefix dashboard run dev`. The Vite server starts on `127.0.0.1:5173` by default and forwards `/api` requests to the local API. The dashboard served on port 8765 uses the last production build.
 
-Edit [gateway/kem.go](gateway/kem.go) or [gateway/prepare.py](gateway/prepare.py) for gateway changes. Stop the lab and run `python3 gateway/prepare.py` to rebuild. It replaces generated configuration and secrets. Changes inside `.runtime/gateway-build/` are overwritten during preparation. When updating the upstream revision, review the source changes, the pinned digest, the patch operations and the notices together.
+Edit [gateway/kem.go](gateway/kem.go) or [gateway/prepare.py](gateway/prepare.py) for gateway changes. Stop the lab and run `python3 gateway/prepare.py` to rebuild. It keeps an existing configuration and certificate. Changes inside `.runtime/gateway-build/` are overwritten during preparation. When updating the upstream revision, review the source changes, the pinned digest, the patch operations and the notices together.
 
 ## Verification
 
@@ -32,6 +33,8 @@ backend/.venv/bin/python -m pytest -q backend/tests
 npm --prefix dashboard run build
 sh scripts/check-lab.sh
 ```
+
+To run the same tests on PostgreSQL, set `KEM_TEST_DATABASE` to the SQLAlchemy URL of an empty database. After changing a rule or the baseline, follow the [evaluation procedure](docs/evaluation.md) and update its numbers.
 
 The final command starts the lab, checks the origin response and live proxy event, then stops the processes it started. The [CI workflow](.github/workflows/ci.yml) runs the build, tests and source export on Linux.
 

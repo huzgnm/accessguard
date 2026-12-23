@@ -3,7 +3,6 @@
 from functools import lru_cache
 from random import Random
 from math import sin
-from .detection.model import assess
 
 COUNTRIES = [
     "US",
@@ -73,16 +72,14 @@ def demo_row(ts, site, i):
     e = sample(ts, site, i)
     r = Random(ts + i)
     denied = e["action"] == "block"
-    fails = r.randint(5, 11) if denied and e["user"] else 0
-    risk, ml, reason = assess(
-        r.randrange(65, 98) if denied else r.randrange(3, 14),
-        fails,
-        0,
-        False,
-        "allow" if denied else e["action"],
-    )
-    if denied and not fails:
-        reason = "Giới hạn tần suất L7"
+    low, high, reason = {
+        "allow": (4, 32, "Truy cập hợp lệ"),
+        "challenge": (45, 62, "Xác minh trình duyệt"),
+        "block": (80, 97, "Giới hạn tần suất L7"),
+    }[e["action"]]
+    if denied and e["user"]:
+        reason = f"Dò mật khẩu: {r.randint(5, 11)} lần sai trong 10 phút"
+    risk, ml = r.randint(low, high), r.randint(56, 74) if denied else r.randint(36, 52)
     return dict(**e, risk=risk, ml=ml, reason=reason)
 
 

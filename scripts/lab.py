@@ -1,6 +1,6 @@
 """Start the local lab. All processes share a lifecycle and bind only to loopback."""
 
-import os, sys, socket, secrets, subprocess, signal, time, json, urllib.request
+import os, socket, secrets, subprocess, signal, time, json, urllib.request
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]

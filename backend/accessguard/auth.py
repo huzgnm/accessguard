@@ -9,7 +9,10 @@ from .db import RUNTIME
 profiles = RUNTIME / "operators.json"
 mutex = threading.Lock()
 sessions = {}
-attempts = deque()
+attempts = {}
+LIMIT, TOTAL = 10, 60
+# Checked when the account does not exist, so both cases take the same time.
+NOBODY = {"salt": secrets.token_hex(16), "hash": secrets.token_hex(64)}
 
 
 class Login(BaseModel):
@@ -38,33 +41,41 @@ def identify(request):
     return None
 
 
-def login(body: Login, response: Response):
+def login(body: Login, request: Request, response: Response):
     if not profiles.exists():
         raise HTTPException(503, "Chưa tạo tài khoản")
+    now = time.time()
+    key = (request.client.host if request.client else "", body.user)
     with mutex:
-        now = time.time()
-        while attempts and attempts[0] < now - 60:
-            attempts.popleft()
-        if len(attempts) >= 10:
+        for old in list(attempts):
+            while attempts[old] and attempts[old][0] < now - 60:
+                attempts[old].popleft()
+            if not attempts[old]:
+                del attempts[old]
+        # Failures on one account must not lock out the other operators.
+        if (
+            len(attempts.get(key, ())) >= LIMIT
+            or sum(map(len, attempts.values())) >= TOTAL
+        ):
             raise HTTPException(429, "Thử lại sau một phút")
-        attempts.append(now)
-        users = json.loads(profiles.read_text())
-        profile = users.get(body.user, users["admin"])
-        valid = hmac.compare_digest(
-            profile["hash"], digest(body.password, profile["salt"])
-        )
-        if not valid or body.user not in users:
-            raise HTTPException(401, "Thông tin đăng nhập không đúng")
-        attempts.pop()
-        key = secrets.token_urlsafe(32)
-        info = {"user": body.user, "role": profile["role"], "stage": True}
+        attempts.setdefault(key, deque()).append(now)
+    # scrypt is slow on purpose. Keep it outside the lock every request needs.
+    profile = json.loads(profiles.read_text()).get(body.user)
+    checked = profile or NOBODY
+    valid = hmac.compare_digest(checked["hash"], digest(body.password, checked["salt"]))
+    if not valid or not profile:
+        raise HTTPException(401, "Thông tin đăng nhập không đúng")
+    sid = secrets.token_urlsafe(32)
+    info = {"user": body.user, "role": profile["role"], "stage": True}
+    with mutex:
+        attempts.pop(key, None)
         for old in list(sessions):
             if sessions[old][0] <= now:
                 del sessions[old]
-        sessions[key] = (now + 8 * 3600, info)
+        sessions[sid] = (now + 8 * 3600, info)
     response.set_cookie(
         "kem_sid",
-        key,
+        sid,
         httponly=True,
         samesite="strict",
         secure=os.getenv("KEM_SECURE_COOKIE") == "1",

@@ -19,6 +19,7 @@ export type Row = {
   risk: number;
   ml: number;
   reason: string;
+  signal?: string;
 };
 export const number = (x: number) => x.toLocaleString("vi-VN");
 export const clock = (t: number, seconds = false) =>

@@ -1,0 +1,9 @@
+*
+!backend/requirements.txt
+!backend/accessguard
+!agent
+!evaluation
+!dashboard
+dashboard/node_modules
+dashboard/dist
+**/__pycache__

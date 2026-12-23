@@ -102,6 +102,10 @@ edit(
     ],
 )
 shutil.copy(root / "gateway/kem.go", src / "core/server/kem.go")
+shutil.copy(
+    root / "backend/accessguard/detection/signatures.json",
+    src / "core/server/signatures.json",
+)
 os.environ.update(GOCACHE=str(runtime / "gocache"), GOPATH=str(runtime / "gopath"))
 go = runtime / "go/bin/go"
 subprocess.run(
@@ -183,5 +187,7 @@ config = {
         }
     ],
 }
-(edge / "config.json").write_text(json.dumps(config))
+# A second setup must not throw away local rules or invalidate issued cookies.
+if not (edge / "config.json").exists():
+    (edge / "config.json").write_text(json.dumps(config))
 (edge / "config.json").chmod(0o600)

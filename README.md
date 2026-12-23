@@ -1,12 +1,12 @@
 # KEMShield
 
-[Tiếng Việt](README.vi.md) · [Configuration and API](docs/reference.md) · [Private staging](docs/staging.md) · [Contributing](CONTRIBUTING.md)
+[Tiếng Việt](README.vi.md) · [Configuration and API](docs/reference.md) · [Evaluation (Vietnamese)](docs/evaluation.md) · [Private staging](docs/staging.md) · [Contributing](CONTRIBUTING.md)
 
 KEMShield is a Layer 7 reverse proxy and access monitoring lab. It pairs the HTTP challenge and rate limiting features of [balooProxy](https://github.com/41Baloo/balooProxy) with a dashboard that shows what the proxy forwarded, what the application accepted, and which policy was in effect.
 
 For example, a sign-in can appear twice in the event log. An `allow` from the proxy means the request reached the forwarding step. A subsequent `401` from the application means authentication failed. KEMShield keeps both records so you can investigate the request and change the relevant policy.
 
-The project is intended for local evaluation and private staging. The supplied gateway serves `localhost` only. Its DDoS mitigation capacity and false positive rate have yet to be measured.
+The project is intended for local evaluation and private staging. The supplied gateway serves `localhost` only. Detection and false positive rates are [measured on simulated logs](docs/evaluation.md). DDoS mitigation capacity has yet to be measured.
 
 ## Quick start
 
@@ -80,19 +80,34 @@ Under **Chính sách** (policies), select **Thêm chính sách** (add policy), c
 | `account` | An application checking the decision API can deny a new sign-in for that username. Existing sessions continue |
 | `trust` | The decision API allows the IP even when an account lock matches. Automatic IP blocking skips the address. balooProxy still runs its own checks |
 
-Automatic IP blocking starts **off**. The default triggers are five failed application or SSH authentications in ten minutes, or more than 60 events from one IP in a minute. Repeated automatic blocks double in duration up to 24 hours. Review the [rule details](docs/reference.md#rules-and-scoring) before enabling them under **Cài đặt** (settings).
+Automatic blocking starts **off**. Review the [rule details](docs/reference.md#rules-and-scoring) before enabling it under **Cài đặt** (settings). The rules cover password guessing, password spraying, distributed attacks, credential stuffing, path scanning, SQL injection, XSS, path traversal, request rate and probing of admin pages. Blocks start at 15 minutes and double for repeat offenders within seven days, up to 24 hours.
 
-An Isolation Forest trained on 7,000 synthetic activity windows contributes to the risk ranking. Its score is an anomaly indicator. Only the explicit rules can trigger an automatic block.
+An automatic account lock refuses sign-ins from unfamiliar addresses only. The owner still gets in from any address with a successful sign-in at least 12 hours old, so failing on purpose does not lock somebody else out. A lock set by an operator applies everywhere. The `viewer` role may lift blocks but cannot add policies or change rules.
+
+An Isolation Forest learns from 8,000 normal activity windows. Its score is not a probability of attack and never blocks alone. It leads to a block only together with an unfamiliar address and at least one more sign on the same account: a new country or three wrong guesses just before.
 
 ## Configuration and operations
 
-For a local run, the launcher creates the agent key and uses SQLite in `.runtime/kem.db`. The build generates the gateway configuration and a self-signed development certificate. Rebuilding regenerates the gateway configuration, including its secrets. Keep local changes outside generated files.
+For a local run, the launcher creates the agent key and uses SQLite in `.runtime/kem.db`. The build generates the gateway configuration and a self-signed development certificate. Rebuilding keeps an existing configuration and certificate.
 
 - [Configuration and API](docs/reference.md) covers environment variables, PostgreSQL, alert delivery, event fields, endpoints and troubleshooting.
 - [Private staging](docs/staging.md) describes the two-host layout, operator roles, service files and prerequisites for the sample employee portal.
 - [Contributing](CONTRIBUTING.md) covers the source tree, development workflow and verification steps.
 
-The gateway can drop telemetry when its queue fills. Logs and database records have no automatic retention policy. Plan storage and access to IP addresses, usernames and paths before collecting real data. The supplied integration does not change host firewall rules, lock operating system accounts or provide upstream network capacity protection.
+The gateway can drop telemetry when its queue fills. Database events are deleted after 30 days (`KEM_RETENTION_DAYS`) and the gateway rotates its event file at 64 MB. Plan storage and access to IP addresses, usernames and paths before collecting real data. On Linux, [agent/enforce.py](agent/enforce.py) can mirror the blocklist into nftables. The project does not lock operating system accounts or provide upstream network capacity protection.
+
+## Demonstration with a simulated company
+
+`evaluation/live.py` writes the logs of 50 employees and several attacks in real time. It only writes files and sends no network traffic. With the lab running and automatic blocking enabled, open four terminals and set `KEM_AGENT_TOKEN` in each as above.
+
+```sh
+backend/.venv/bin/python agent/collect.py nginx .runtime/live/access.log --follow
+backend/.venv/bin/python agent/collect.py ssh .runtime/live/auth.log --follow
+backend/.venv/bin/python agent/collect.py app .runtime/live/portal.jsonl --follow
+backend/.venv/bin/python evaluation/live.py .runtime/live --minutes 6
+```
+
+[compose.yaml](compose.yaml) runs the same scenario with PostgreSQL in Docker. The commands are at the top of that file.
 
 ## Tests
 

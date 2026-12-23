@@ -1,0 +1,70 @@
+# Simulated company for a local demonstration.
+#
+#   export KEM_AGENT_TOKEN=$(openssl rand -hex 24) KEM_DB_PASSWORD=$(openssl rand -hex 24)
+#   docker compose up --build
+#   docker compose run --rm company     # writes six minutes of normal and attack logs
+#
+# The dashboard has no password in this mode. Its port is published on loopback only.
+x-app: &app
+  build: .
+  image: kemshield
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-collector: &collector
+  <<: *app
+  restart: unless-stopped
+  depends_on:
+    api: { condition: service_healthy }
+  environment:
+    KEM_AGENT_TOKEN: ${KEM_AGENT_TOKEN:?}
+  volumes: ["logs:/logs"]
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: kemshield
+      POSTGRES_PASSWORD: ${KEM_DB_PASSWORD:?}
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kemshield"]
+      interval: 3s
+      retries: 20
+
+  api:
+    <<: *app
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg://kemshield:${KEM_DB_PASSWORD:?}@db/kemshield
+      KEM_AGENT_TOKEN: ${KEM_AGENT_TOKEN:?}
+      KEM_LOCAL_DEMO: "1"
+      KEM_ALLOWED_HOSTS: api
+    ports: ["127.0.0.1:8765:8765"]
+    volumes: ["state:/state"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/api/health')"]
+      interval: 3s
+      retries: 20
+
+  collect-nginx:
+    <<: *collector
+    command: python agent/collect.py nginx /logs/access.log --follow --url http://api:8765 --site portal.example --checkpoint /logs/nginx.offset
+  collect-ssh:
+    <<: *collector
+    command: python agent/collect.py ssh /logs/auth.log --follow --url http://api:8765 --site gateway --checkpoint /logs/ssh.offset
+  collect-app:
+    <<: *collector
+    command: python agent/collect.py app /logs/portal.jsonl --follow --url http://api:8765 --checkpoint /logs/app.offset
+
+  company:
+    <<: *app
+    profiles: [demo]
+    command: python evaluation/live.py /logs
+    volumes: ["logs:/logs"]
+
+volumes:
+  db:
+  state:
+  logs:

@@ -1,0 +1,34 @@
+{
+  "sqli": [
+    "\\bunion\\b[\\s/*(]+(?:all[\\s/*(]+|distinct[\\s/*(]+)?select\\b",
+    "['\"]\\s*\\)*\\s*(?:or|and|\\|\\|)\\s*\\(*\\s*['\"\\d(]",
+    "\\b(?:or|and)\\s+\\(*\\s*(\\d+)\\s*(?:=|<|>|like)\\s*\\d+",
+    "\\b(?:sleep|benchmark|pg_sleep|extractvalue|updatexml|load_file)\\s*\\(",
+    "\\bwaitfor\\s+delay\\b",
+    ";\\s*(?:drop|delete|insert|update|alter|exec|shutdown)\\b",
+    "\\binformation_schema\\b",
+    "['\"]\\s*(?:--|#|;)",
+    "\\border\\s+by\\s+\\d+\\s*(?:--|#)"
+  ],
+  "xss": [
+    "<\\s*/?\\s*script",
+    "<[^>]*\\bon[a-z]{3,20}\\s*=",
+    "[\"']\\s*\\bon[a-z]{3,20}\\s*=",
+    "javascript\\s*:",
+    "<\\s*(?:iframe|object|embed|svg)\\b"
+  ],
+  "traversal": [
+    "(?:\\.\\.[/\\\\]){2,}",
+    "\\.\\.[/\\\\][\\w.]",
+    "/etc/(?:passwd|shadow|hosts)\\b",
+    "\\bboot\\.ini\\b",
+    "\\bwin\\.ini\\b",
+    "\\b(?:php|file|expect)://"
+  ],
+  "probe": [
+    "/\\.(?:env|git|svn|hg|aws|ssh|htpasswd|htaccess|ds_store)\\b",
+    "/(?:wp-login|xmlrpc|wp-config|phpinfo|shell|config|setup|install)\\.php",
+    "/(?:phpmyadmin|pma|wp-admin|wp-content|cgi-bin|actuator|server-status|solr|jenkins|manager/html|_ignition|hnap1|boaform)\\b",
+    "/[^/?]*\\.(?:bak|old|sql|swp|tar\\.gz)$"
+  ]
+}

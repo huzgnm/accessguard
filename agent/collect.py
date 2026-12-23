@@ -5,8 +5,48 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import httpx
-from accessguard.parsers.logs import parse
-from accessguard.main import Entry
+from accessguard.parsers.logs import expand
+from accessguard.parsers.tail import Tail
+from accessguard.schema import Entry
+
+BATCH = 500
+
+
+def events(lines, source, site):
+    out = []
+    for line in lines:
+        try:
+            for item in expand(line, source):
+                item.setdefault("site", site)
+                out.append(Entry(**item).model_dump(mode="json"))
+        except (ValueError, TypeError):
+            print("Bỏ qua dòng không hợp lệ", file=sys.stderr)
+    return out
+
+
+def send(client, batch, retry):
+    """Wait for an unavailable API in follow mode. A rejected key or batch is final."""
+    wait = 1
+    while True:
+        try:
+            result = client.post("/api/agent/events", json=batch)
+            if result.status_code < 500:
+                result.raise_for_status()
+                return result.json()
+            error = f"HTTP {result.status_code}"
+        except httpx.TransportError as e:
+            error = type(e).__name__
+        if not retry:
+            raise SystemExit(f"Không gửi được sự kiện: {error}")
+        print(f"API chưa sẵn sàng ({error}), thử lại sau {wait} giây", file=sys.stderr)
+        time.sleep(wait)
+        wait = min(30, wait * 2)
+
+
+def save(path, state):
+    tmp = path.with_name(path.name + ".new")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(path)
 
 
 def main():
@@ -20,55 +60,35 @@ def main():
         "--checkpoint", type=Path, help="Remember successful reads across restarts"
     )
     a = p.parse_args()
-    token = os.environ["KEM_AGENT_TOKEN"]
-    pos = inode = 0
+    name = dict(file=str(a.file.resolve()), source=a.source)
+    tail = Tail(a.file)
     if a.checkpoint and a.checkpoint.exists():
         state = json.loads(a.checkpoint.read_text())
-        if state["file"] == str(a.file.resolve()) and state["source"] == a.source:
-            inode, pos = state["inode"], state["pos"]
+        if state["file"] == name["file"] and state["source"] == a.source:
+            tail = Tail(a.file, state["inode"], state["pos"])
+    if not a.follow and not a.file.exists():
+        raise SystemExit(f"Không tìm thấy {a.file}")
     with httpx.Client(
-        base_url=a.url, trust_env=False, headers={"X-Agent-Key": token}, timeout=15
+        base_url=a.url,
+        trust_env=False,
+        headers={"X-Agent-Key": os.environ["KEM_AGENT_TOKEN"]},
+        timeout=15,
     ) as client:
         while True:
-            stat = a.file.stat()
-            if stat.st_ino != inode or stat.st_size < pos:
-                pos = 0
-                inode = stat.st_ino
-            batch = []
-            with a.file.open("rb") as f:
-                f.seek(pos)
-                for _ in range(500):
-                    line = f.readline()
-                    if not line or (a.follow and not line.endswith(b"\n")):
-                        break
-                    pos = f.tell()
-                    try:
-                        item = parse(line.decode("utf8"), a.source)
-                        if item:
-                            item.setdefault("site", a.site)
-                            batch.append(Entry(**item).model_dump(mode="json"))
-                    except (ValueError, TypeError, AttributeError):
-                        print("Bỏ qua dòng không hợp lệ", file=sys.stderr)
-            if batch:
-                result = client.post("/api/agent/events", json=batch)
-                result.raise_for_status()
-                print(result.json())
-            if a.checkpoint and (batch or not a.checkpoint.exists()):
-                tmp = a.checkpoint.with_suffix(".new")
-                tmp.write_text(
-                    json.dumps(
-                        dict(
-                            file=str(a.file.resolve()),
-                            source=a.source,
-                            inode=inode,
-                            pos=pos,
-                        )
-                    )
-                )
-                tmp.replace(a.checkpoint)
-            if pos >= stat.st_size and not a.follow:
-                break
-            if not batch:
+            before = (tail.inode, tail.pos)
+            lines = tail.read(BATCH, partial=not a.follow)
+            batch = events(lines, a.source, a.site)
+            # Folded sshd lines may expand beyond the API limit of 1,000.
+            for i in range(0, len(batch), 1000):
+                print(send(client, batch[i : i + 1000], a.follow), flush=True)
+            if a.checkpoint and (tail.inode, tail.pos) != before:
+                save(a.checkpoint, dict(**name, inode=tail.inode, pos=tail.pos))
+            if not lines:
+                # An empty read may only mean a rotated file is finished.
+                if (tail.inode, tail.pos) != before:
+                    continue
+                if not a.follow:
+                    break
                 time.sleep(1)
 
 
