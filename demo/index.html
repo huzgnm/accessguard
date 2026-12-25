@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Máy chủ demo · AccessGuard</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light;--page:#f5f6f8;--surface:#fff;--ink:#191919;--soft:#666;--line:#e4e6ea;--s1:#257de0;--s2:#f47230;--bad:#dc3c3d}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#101010;--surface:#191919;--ink:#efefef;--soft:#9c9c9c;--line:#303030;--s1:#338ced;--s2:#e76624}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:22px 20px 40px}
+header{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:baseline;justify-content:space-between;margin-bottom:18px}
+h1{font-size:23px;margin:0}h2{font-size:15px;margin:0}
+.soft{color:var(--soft)}.num{font-variant-numeric:tabular-nums}
+#state{font-weight:600}#state.off{color:var(--bad)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:14px}
+.big{font-size:34px;font-weight:650;line-height:1.2;margin:4px 0}
+.big small{font-size:16px;font-weight:500;color:var(--soft)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+.wide{margin-bottom:14px}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;margin-bottom:8px}
+.key{display:inline-block;width:16px;height:2px;vertical-align:middle;margin-right:6px}
+.legend span+span{margin-left:16px}
+.plot{position:relative}svg{display:block;width:100%;overflow:visible;touch-action:none}
+svg text{fill:var(--soft);font-size:12px;font-family:inherit}
+.tip{position:absolute;top:0;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:7px 10px;font-size:13px;white-space:nowrap;box-shadow:0 4px 14px #0002}
+.tip b{margin-right:6px}
+.bottom{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr);gap:14px;align-items:start}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}
+th{text-align:left;color:var(--soft);font-weight:500}th,td{padding:6px 10px 6px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+td.path{max-width:220px;overflow:hidden;text-overflow:ellipsis}.err{color:var(--bad);font-weight:650}
+@media(max-width:800px){.tiles{grid-template-columns:1fr 1fr}.two,.bottom{grid-template-columns:1fr}.big{font-size:27px}}
+</style>
+<main>
+<header><div><h1>Máy chủ demo</h1><div class="soft">Website phía sau AccessGuard, số liệu đo mỗi giây</div></div><div id="state" role="status">Đang kết nối…</div></header>
+<section class="tiles">
+<div class="card"><h2>Request mỗi giây</h2><div class="big num" id="rps">–</div><div class="soft num" id="rpsNote"></div></div>
+<div class="card"><h2>CPU website</h2><div class="big num" id="cpu">–</div><div class="soft num" id="cpuNote"></div></div>
+<div class="card"><h2>RAM website</h2><div class="big num" id="ram">–</div><div class="soft num" id="ramNote"></div></div>
+<div class="card"><h2>Thời gian phản hồi</h2><div class="big num" id="ms">–</div><div class="soft num" id="msNote"></div></div>
+</section>
+<section class="card wide"><div class="top"><h2>Request đến máy chủ (mỗi giây)</h2><div class="legend soft"><span><i class="key" style="background:var(--s1)"></i>Qua AccessGuard</span><span><i class="key" style="background:var(--s2)"></i>Đi thẳng vào máy chủ</span></div></div><div class="plot" id="pReq"></div></section>
+<section class="two">
+<div class="card"><div class="top"><h2>CPU website (% hạn mức)</h2></div><div class="plot" id="pCpu"></div></div>
+<div class="card"><div class="top"><h2>RAM website (MB)</h2></div><div class="plot" id="pRam"></div></div>
+</section>
+<section class="bottom">
+<div class="card"><h2>Request mới nhất</h2><div class="scroll"><table><thead><tr><th>Giờ<th>IP<th>Yêu cầu<th>Mã<th>Đường vào<th>Phản hồi</tr></thead><tbody id="rows" class="num"></tbody></table></div></div>
+<div class="card"><h2>IP gửi nhiều nhất trong 60 giây</h2><table><thead><tr><th>IP<th>Request</tr></thead><tbody id="top" class="num"></tbody></table></div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg', SPAN = 180
+const fmt = (n, d = 0) => n == null ? '–' : n.toLocaleString('vi-VN', {maximumFractionDigits: d})
+const clock = t => new Date(t * 1000).toLocaleTimeString('vi-VN')
+let points = [], last = 0
+const el = (name, attrs, text) => { const e = document.createElementNS(NS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e }
+function big(id, value, unit) { const s = document.createElement('small'); s.textContent = ' ' + unit; $(id).replaceChildren(value, s) }
+
+function chart(id, series, height, fixed, unit) {
+  const box = $(id), svg = el('svg', {height, role: 'img', 'aria-label': series.map(s => s.name).join(', ')}), tip = document.createElement('div')
+  tip.className = 'tip'; tip.hidden = true; box.append(svg, tip)
+  let hover = null
+  const draw = () => {
+    const w = box.clientWidth, L = 44, R = 10, T = 8, B = 22, end = points.length ? points.at(-1).t : 0
+    const peak = Math.max(1, ...points.flatMap(p => series.map(s => p[s.key] || 0)))
+    const step = 10 ** Math.floor(Math.log10(peak)), max = fixed || [1, 2, 4, 5, 10].map(n => n * step).find(n => n >= peak * 1.05) || 20 * step
+    const x = t => L + (w - L - R) * (1 - (end - t) / (SPAN - 1)), y = v => T + (height - T - B) * (1 - Math.min(v, max) / max)
+    svg.setAttribute('viewBox', `0 0 ${w} ${height}`); svg.replaceChildren()
+    for (const f of [0, .5, 1]) {
+      svg.append(el('line', {x1: L, x2: w - R, y1: y(max * f), y2: y(max * f), stroke: 'var(--line)'}), el('text', {x: L - 8, y: y(max * f) + 4, 'text-anchor': 'end'}, fmt(max * f, 1)))
+    }
+    for (const [ago, label, anchor] of [[179, '3 phút trước', 'start'], [90, '90 giây', 'middle'], [0, 'bây giờ', 'end']]) svg.append(el('text', {x: x(end - ago), y: height - 4, 'text-anchor': anchor}, label))
+    const shown = points.filter(p => p.t > end - SPAN)
+    for (const s of series) svg.append(el('polyline', {points: shown.map(p => x(p.t).toFixed(1) + ',' + y(p[s.key] || 0).toFixed(1)).join(' '), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round'}))
+    if (hover == null || !shown.length) { tip.hidden = true; return }
+    const p = shown.reduce((a, b) => Math.abs(x(b.t) - hover) < Math.abs(x(a.t) - hover) ? b : a), px = x(p.t)
+    svg.append(el('line', {x1: px, x2: px, y1: T, y2: height - B, stroke: 'var(--soft)'}))
+    tip.replaceChildren(...series.map(s => { const d = document.createElement('div'), b = document.createElement('b'), k = document.createElement('i'); k.className = 'key'; k.style.background = s.color; b.textContent = fmt(p[s.key], 1) + unit; d.append(k, b, s.name); return d }), clock(p.t))
+    tip.hidden = false
+    tip.style.left = Math.max(0, px + tip.offsetWidth + 14 > w ? px - tip.offsetWidth - 12 : px + 12) + 'px'
+  }
+  svg.addEventListener('pointermove', e => { hover = e.clientX - svg.getBoundingClientRect().left; draw() })
+  svg.addEventListener('pointerleave', () => { hover = null; draw() })
+  addEventListener('resize', draw)
+  return draw
+}
+const reqs = [{key: 'guarded', name: 'qua AccessGuard', color: 'var(--s1)'}, {key: 'direct', name: 'đi thẳng', color: 'var(--s2)'}]
+const draws = [chart('pReq', reqs, 220, 0, ''), chart('pCpu', [{key: 'cpu', name: 'CPU', color: 'var(--s1)'}], 170, 100, '%')]
+let ramChart
+
+function table(id, rows) {
+  $(id).replaceChildren(...rows.map(cells => { const tr = document.createElement('tr'); for (const [text, cls] of cells) { const td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; tr.append(td) } return tr }))
+}
+function show(d) {
+  if (d.history) points = d.history
+  if (d.point) { points.push(d.point); points = points.slice(-SPAN) }
+  const p = points.at(-1), L = d.limits
+  if (!ramChart) draws.push(ramChart = chart('pRam', [{key: 'ram', name: 'RAM', color: 'var(--s1)'}], 170, L.ram, ' MB'))
+  if (p) {
+    $('rps').textContent = fmt(p.guarded + p.direct)
+    $('rpsNote').textContent = `Tổng ${fmt(d.total.requests || 0)}, lỗi quá tải ${fmt((d.total.errors || 0) + (d.total.dropped || 0))}`
+    big('cpu', fmt(p.cpu), '%'); $('cpuNote').textContent = p.hostCpu == null ? '' : `Cả VPS (${L.cores} nhân): ${fmt(p.hostCpu)}%`
+    big('ram', fmt(p.ram), `/ ${L.ram} MB`); $('ramNote').textContent = p.hostRam == null ? '' : `Cả VPS: ${fmt(p.hostRam / 1024, 1)} / ${fmt(p.hostRamMax / 1024, 1)} GB`
+    big('ms', fmt(p.ms, 1), 'ms'); $('msNote').textContent = `${fmt(d.connections)} kết nối đang mở`
+  }
+  table('rows', d.recent.slice(0, 15).map(r => [[clock(r[0])], [r[1]], [r[2] + ' ' + r[3], 'path'], [r[4], r[4] >= 500 ? 'err' : ''], [r[5] ? 'AccessGuard' : 'Đi thẳng'], [fmt(r[6], 1) + ' ms']]))
+  table('top', d.top.map(r => [[r[0]], [fmt(r[1])]]))
+  draws.forEach(f => f())
+  last = Date.now()
+}
+const live = new EventSource('/stream')
+live.onmessage = e => show(JSON.parse(e.data))
+setInterval(() => { const ok = Date.now() - last < 4000; $('state').textContent = ok ? '● Đang chạy' : '▲ Mất tín hiệu từ máy chủ'; $('state').className = ok ? '' : 'off' }, 1000)
+</script>
+</html>

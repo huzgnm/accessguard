@@ -1,0 +1,27 @@
+[Unit]
+Description=AccessGuard demo backend with live load figures
+After=network.target
+[Service]
+DynamicUser=true
+EnvironmentFile=/etc/accessguard-demo.env
+Environment=DEMO_CPU_LIMIT=1.5 DEMO_RAM_LIMIT_MB=256
+ExecStart=/usr/bin/python3 -B /opt/accessguard-demo/server.py
+Restart=always
+RestartSec=2
+# A flood must not starve other services on the same host.
+CPUQuota=150%
+CPUWeight=20
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+LimitNOFILE=1024
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+UMask=0077
+[Install]
+WantedBy=multi-user.target
