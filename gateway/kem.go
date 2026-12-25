@@ -81,6 +81,7 @@ func init() {
 		}
 	}()
 	go writeEvents()
+	go watchSites()
 }
 
 // writeEvents keeps the proxy running when the disk is full. The dashboard shows the
@@ -131,8 +132,11 @@ func observe(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		r.Host = host
 	}
-	if r.Host != "localhost" {
-		http.Error(w, "Local lab only", 404)
+	r.Host = strings.ToLower(strings.TrimSuffix(r.Host, "."))
+	active := current.Load()
+	place, known := active.byName[r.Host]
+	if behindFront(r) != known || (!known && r.Host != "localhost") {
+		http.Error(w, "Unknown website", 404)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/_bProxy/") && r.URL.Path != "/_bProxy/credits" && r.URL.Path != "/_bProxy/verified" {
@@ -142,14 +146,14 @@ func observe(w http.ResponseWriter, r *http.Request) {
 	guard.RLock()
 	until := guard.state.Blocked[ip]
 	guard.RUnlock()
-	action := "challenge"
+	action, signal, matched := "challenge", inspect(r.URL.RequestURI()), 0
 	defer func() {
 		path := r.URL.EscapedPath()
 		if len(path) > 180 {
 			path = path[:180]
 		}
 		select {
-		case stream <- map[string]any{"ip": ip, "source": "proxy", "path": path, "site": r.Host, "method": r.Method, "decision": action, "signal": inspect(r.URL.RequestURI()), "ts": time.Now().Unix()}:
+		case stream <- map[string]any{"ip": ip, "source": "proxy", "path": path, "site": r.Host, "method": r.Method, "decision": action, "signal": signal, "rule": matched, "ts": time.Now().Unix()}:
 		default:
 			os.WriteFile("overflow", []byte("telemetry dropped"), 0600)
 		}
@@ -161,6 +165,33 @@ func observe(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, name := range []string{"X-Real-IP", "Proxy-Real-IP", "X-Forwarded-For", "Proxy-Tls-Fp", "Proxy-Tls-Name", "Forwarded"} {
 		r.Header.Del(name)
+	}
+	if known && !place.Challenge {
+		r = withLevel(r, -1)
+	}
+	if found := active.decide(r.Host, describe(r, ip)); found != nil {
+		matched = found.ID
+		switch found.Action {
+		case "block":
+			action = "block"
+			http.Error(w, "AccessGuard: blocked by rule", http.StatusForbidden)
+			return
+		case "allow":
+			r = withLevel(r, 0)
+		case "challenge":
+			r = withLevel(r, 2)
+		case "captcha":
+			r = withLevel(r, 3)
+		}
+		if found.Action == "allow" {
+			middleware(w, r, &action)
+			return
+		}
+	}
+	if known && place.Protect && (signal == "sqli" || signal == "xss" || signal == "traversal") {
+		action = "block"
+		http.Error(w, "AccessGuard: request blocked", http.StatusForbidden)
+		return
 	}
 	middleware(w, r, &action)
 }

@@ -22,6 +22,7 @@ class Entry(BaseModel):
     decision: Literal["allow", "block", "challenge"] = "allow"
     ts: int = Field(default_factory=now, ge=0, le=2147483647)
     signal: Literal["", "sqli", "xss", "traversal", "probe"] = ""
+    rule: int = Field(0, ge=0)  # operator rule that decided, set by the gateway
 
     @model_validator(mode="before")
     @classmethod

@@ -458,3 +458,89 @@ def test_firewall_plan():
     assert "blocked4 { 192.0.2.1 timeout 60s }" in script and "blocked6" in script
     assert enforce.plan(want, want, 40) == ""
     assert enforce.plan(want, {}, 40).count("delete element") == 2
+
+
+def site(client, name="shop.example.com", **extra):
+    body = dict(name=name, backend="203.0.113.10:80", **extra)
+    return client.post("/api/sites", headers=ui, json=body)
+
+
+def test_websites_reach_the_gateway(client):
+    assert site(client, " Shop.Example.com. ").is_success
+    assert site(client).status_code == 409
+    found = client.get("/api/sites").json()["sites"]
+    assert [s["name"] for s in found] == ["shop.example.com"]
+    assert found[0]["protect"] and not found[0]["challenge"]
+    saved = json.loads((EDGE / "sites.json").read_text())
+    assert saved["sites"][0]["backend"] == "203.0.113.10:80"
+    assert "shop.example.com" in client.get("/api/overview?mode=live").json()["domains"]
+    assert client.delete("/api/sites/shop.example.com", headers=ui).is_success
+    assert not json.loads((EDGE / "sites.json").read_text())["sites"]
+    assert client.delete("/api/sites/shop.example.com", headers=ui).status_code == 404
+
+
+def test_backends_cannot_expose_the_firewall_host(client, monkeypatch):
+    monkeypatch.setenv("KEM_ALLOWED_HOSTS", "198.51.100.1")
+    for backend in (
+        "127.0.0.1:5432", "[::1]:80", "[::ffff:127.0.0.1]:80", "169.254.169.254:80",
+        "0.0.0.0:80", "198.51.100.1:443", "example.com:80", "203.0.113.1", "203.0.113.1:0",
+        "203.0.113.1:99999",
+    ):  # fmt: skip
+        body = dict(name="a.example.com", backend=backend)
+        r = client.post("/api/sites", headers=ui, json=body)
+        assert r.status_code == 422, backend
+    monkeypatch.setenv("KEM_LOCAL_BACKENDS", "127.0.0.1:18082")
+    body = dict(name="a.example.com", backend="127.0.0.1:18082")
+    assert client.post("/api/sites", headers=ui, json=body).is_success
+    for name in ("localhost", "10.0.0.1", "http://a.com", "a.com/x", "-a.com", "a b.com", "a.com;"):
+        assert site(client, name).status_code == 422, name
+
+
+def test_operator_rules(client):
+    site(client)
+
+    def add(name, when, action="block", where=""):
+        body = dict(name=name, action=action, site=where, when=when)
+        return client.post("/api/rules", headers=ui, json=body)
+
+    office = [dict(field="ip", op="not", value="198.51.100.7/24, 203.0.113.5")]
+    assert add("Quản trị", [dict(field="path", op="starts", value="/admin"), *office]).is_success
+    assert add("Bot", [dict(field="agent", op="regex", value="curl|scrapy")], "captcha", "shop.example.com").is_success
+    for bad in (
+        dict(field="ip", op="has", value="1"),
+        dict(field="ip", op="is", value="abc"),
+        dict(field="path", op="regex", value="(?=x)"),
+        dict(field="path", op="regex", value="("),
+        dict(field="path", op="starts", value="admin"),
+        dict(field="method", op="is", value="GET;"),
+    ):
+        assert add("Sai", [bad]).status_code == 422, bad
+    assert add("Sai", [], "block").status_code == 422
+    assert add("Sai", office, "block", "other.example.com").status_code == 422
+    saved = json.loads((EDGE / "sites.json").read_text())["rules"]
+    assert [r["action"] for r in saved] == ["block", "captcha"]
+    assert saved[0]["when"][1]["value"] == "198.51.100.0/24, 203.0.113.5/32"
+    first, second = client.get("/api/sites").json()["rules"]
+    assert client.post(f"/api/rules/{second['id']}/up", headers=ui).is_success
+    saved = json.loads((EDGE / "sites.json").read_text())["rules"]
+    assert [r["id"] for r in saved] == [second["id"], first["id"]]
+    off = {k: first[k] for k in ("name", "site", "action", "when")} | {"enabled": False}
+    assert client.put(f"/api/rules/{first['id']}", headers=ui, json=off).is_success
+    assert len(json.loads((EDGE / "sites.json").read_text())["rules"]) == 1
+    send(client, dict(source="proxy", ip="192.0.2.77", decision="block", rule=second["id"]))
+    item = client.get("/api/overview?mode=live").json()["items"][0]
+    assert item["reason"] == "Luật tùy chỉnh · Bot"
+    line = json.dumps(dict(ip="192.0.2.1", decision="block", rule=7))
+    assert Entry(**parse(line, "proxy")).rule == 7
+    # Rules of a website disappear with it.
+    assert client.delete("/api/sites/shop.example.com", headers=ui).is_success
+    assert [r["id"] for r in client.get("/api/sites").json()["rules"]] == [first["id"]]
+
+
+def test_built_in_rules_can_be_switched_off(client):
+    body = dict(threshold=5, limit=60, automatic=True, disabled=["guess", "slow"])
+    assert client.put("/api/config", headers=ui, json=body).is_success
+    send(client, *[login("192.0.2.90", f"user{i % 2}") for i in range(8)])
+    assert ("ip", "192.0.2.90") not in policies(client)
+    body["disabled"] = ["unknown"]
+    assert client.put("/api/config", headers=ui, json=body).status_code == 422

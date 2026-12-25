@@ -1302,3 +1302,64 @@ fieldset {
   margin-right: 7px;
   vertical-align: 2px;
 }
+.modal .panel.wide {
+  width: min(620px, 100%);
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  align-items: end;
+}
+.condition {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.6fr auto;
+  gap: 8px;
+  margin: 10px 0;
+}
+legend {
+  color: var(--soft);
+  font-size: 12px;
+  padding: 0;
+}
+.record .state {
+  margin-top: 5px;
+}
+.state.good {
+  color: #3fcfae;
+}
+.state.warn {
+  color: #e0a94a;
+}
+.state.bad {
+  color: #ec6d78;
+}
+.record.muted b,
+.record.muted small {
+  opacity: 0.55;
+}
+.toggle-rule {
+  margin: 10px 0;
+}
+.toggle-rule small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.record .box {
+  flex: none;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+@media (max-width: 620px) {
+  .record:has(.box + .box) {
+    flex-wrap: wrap;
+  }
+  .record:has(.box + .box) > div:not(.spacer) {
+    flex: 1 0 70%;
+  }
+  .pair,
+  .condition {
+    grid-template-columns: 1fr;
+  }
+}

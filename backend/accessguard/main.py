@@ -18,9 +18,10 @@ from .db import (
     audit,
     settings,
     familiar,
+    filters,
 )
-from . import demo, alerts, auth
-from .detection.engine import Engine, HOUR
+from . import demo, alerts, auth, sites as web
+from .detection.engine import Engine, HOUR, RULES
 from .detection.model import train
 from .parsers.logs import parse
 from .parsers.tail import Tail
@@ -77,6 +78,7 @@ def blocked(c):
 
 def sync(c):
     write_file(EDGE / "policy.json", {"blocked": blocked(c)})
+    write_file(EDGE / "sites.json", web.snapshot(c, options(c)["ceiling"]))
 
 
 def expire(c):
@@ -90,6 +92,8 @@ def options(c):
         "threshold": 5,
         "limit": 60,
         "automatic": False,
+        "ceiling": 600,
+        "disabled": [],
         **{
             k: json.loads(v)
             for k, v in c.execute(select(settings)).all()
@@ -116,6 +120,8 @@ class Config(BaseModel):
     threshold: int = Field(ge=2, le=50)
     limit: int = Field(ge=10, le=10000)
     automatic: bool
+    ceiling: int = Field(600, ge=60, le=100000)
+    disabled: list[Literal[RULES]] = Field([], max_length=len(RULES))
 
 
 def put(c, mode, p, actor="Quản trị viên"):
@@ -185,6 +191,10 @@ def record(c, batch):
         return
     cfg = options(c)
     brain.threshold, brain.limit = cfg["threshold"], cfg["limit"]
+    brain.off = set(cfg["disabled"])
+    names = {}
+    if any(e.rule for e in batch):
+        names = dict(c.execute(select(filters.c.id, filters.c.name)).all())
     ps = active(c, "live")
     trusted = {p["target"] for p in ps if p["kind"] == "trust"}
     held = {(p["kind"], p["target"]) for p in ps}
@@ -209,12 +219,14 @@ def record(c, batch):
         known_sites.add(e.site)
         entries.append(
             dict(
-                **e.model_dump(exclude={"ip", "decision"}),
+                **e.model_dump(exclude={"ip", "decision", "rule"}),
                 ip=str(e.ip),
                 action=e.decision,
                 risk=min(100, v.risk),
                 ml=v.ml,
-                reason=v.reason,
+                reason=f"Luật tùy chỉnh · {names[e.rule]}"
+                if e.rule in names
+                else v.reason,
             )
         )
     c.execute(insert(events), entries)
@@ -417,6 +429,8 @@ async def local_only(request: Request, call_next):
     return response
 
 
+web.connect(writing, history, sync)
+app.include_router(web.router)
 app.post("/api/login")(auth.login)
 app.post("/api/logout")(auth.logout)
 
@@ -514,7 +528,9 @@ def save(config: Config, request: Request):
         history(
             c,
             "live",
-            f"Cập nhật bộ luật · {config.threshold} lỗi / 10 phút · {config.limit} lượt/phút · tự động {config.automatic}",
+            f"Cập nhật bộ luật · {config.threshold} lỗi / 10 phút · {config.limit} lượt/phút"
+            f" · trần {config.ceiling}/phút · tự động {'bật' if config.automatic else 'tắt'}"
+            f" · tắt {len(config.disabled)} luật",
             request.state.user,
         )
     return {"ok": True}
@@ -555,7 +571,7 @@ def overview(mode: Mode = "demo", minutes: int = 15, site: str = ""):
             domains = demo.SITES
         else:
             series, items, countries, sites = live(c, t, minutes * 60, site)
-            domains = sorted(known_sites)[:100]
+            domains = sorted({*known_sites, *(s["name"] for s in web.listed(c))})[:100]
         log = rows(
             c,
             select(audit)

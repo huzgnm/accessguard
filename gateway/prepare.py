@@ -49,6 +49,7 @@ edit(
         ('"' + ':80"', '"127.0.0.1:18081"'),
         ('":443"', '"127.0.0.1:18443"'),
         ("http.HandlerFunc(Middleware)", "http.HandlerFunc(observe)"),
+        ("defer pnc.PanicHndl()\n\n\tif domains", "defer pnc.PanicHndl()\n\tgo serveFront()\n\n\tif domains"),
         ("InsecureSkipVerify: true", "MinVersion: tls.VersionTLS12"),
         (
             '"https://"+r.Host+r.URL.Path+r.URL.RawQuery',
@@ -76,6 +77,27 @@ edit(
             '*decision = "allow"\n domainSettings.DomainProxy.ServeHTTP(writer, request)',
         ),
         ("Path:      request.RequestURI,", "Path:      request.URL.Path,"),
+        # Splitting at the first colon puts all IPv6 clients into a few shared counters.
+        (
+            'ip = strings.Split(request.RemoteAddr, ":")[0]',
+            "ip, _, _ = net.SplitHostPort(request.RemoteAddr)",
+        ),
+        # Behind nginx there is no TLS fingerprint. One shared empty value would make
+        # every visitor count towards the same limit.
+        (
+            "botFp = firewall.BotFingerprints[tlsFp]",
+            'botFp = firewall.BotFingerprints[tlsFp]\n if behindFront(request) { tlsFp, browser, botFp = "nginx", "nginx", "" }',
+        ),
+        (
+            "susLv := domainData.Stage",
+            "susLv := levelFor(request, domainData.Stage)",
+        ),
+        ("ipCount > proxy.IPRatelimit", "ipCount > ceiling()"),
+        # A request that was not challenged cannot fail a challenge.
+        (
+            "firewall.WindowAccessIpsCookie[proxy.Last10SecondTimestamp][ip]++",
+            "if susLv > 0 { firewall.WindowAccessIpsCookie[proxy.Last10SecondTimestamp][ip]++ }",
+        ),
     ],
 )
 edit(
@@ -101,7 +123,8 @@ edit(
         ('"net/http"', '"os"'),
     ],
 )
-shutil.copy(root / "gateway/kem.go", src / "core/server/kem.go")
+for name in ("kem.go", "sites.go"):
+    shutil.copy(root / "gateway" / name, src / "core/server" / name)
 shutil.copy(
     root / "backend/accessguard/detection/signatures.json",
     src / "core/server/signatures.json",

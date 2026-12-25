@@ -4,6 +4,7 @@ from sqlalchemy import (
     Table,
     Column as C,
     Integer as I,
+    Boolean as B,
     String as S,
     create_engine,
     event,
@@ -79,6 +80,30 @@ familiar = Table(
     C("last", I),
     C("count", I),
     C("country", S),
+)
+
+sites = Table(
+    "sites",
+    meta,
+    C("name", S, primary_key=True),
+    C("scheme", S),
+    C("backend", S),
+    C("protect", B),
+    C("challenge", B),
+    C("created", I),
+)
+# Operator rules, evaluated by the gateway in this order.
+filters = Table(
+    "filters",
+    meta,
+    C("id", I, primary_key=True),
+    C("position", I),
+    C("name", S),
+    C("site", S),
+    C("action", S),
+    C("when", S),
+    C("enabled", B),
+    C("created", I),
 )
 
 

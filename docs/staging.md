@@ -41,6 +41,30 @@ The console can also be opened over HTTPS on port 9443 without a tunnel. [consol
 
 The proxy returns 404 for `/api/agent/`, sets the client address itself and limits sign-in attempts per address. Anyone can reach the sign-in page, so use long random passwords. Close the port when the demonstration is over.
 
+## Websites and rules
+
+An administrator adds websites under **Website** and rules under **Luật tùy chỉnh** on the dashboard. The API stores them in the database and writes `sites.json`. The gateway reloads that file within about a second.
+
+A request for a protected website passes nginx, which terminates TLS, then the gateway on `127.0.0.1:18080`, then the backend address. The gateway checks, in this order:
+
+1. addresses blocked under **Chính sách**
+2. operator rules, first match wins
+3. SQL injection, XSS and path traversal patterns in the URL, unless switched off for the website
+4. request limits and the browser check
+
+Request bodies are not inspected. The browser check is off for new websites, because search engines, webhooks and API clients cannot pass it.
+
+[install-sites.sh](../deploy/install-sites.sh) installs a [publisher](../deploy/sites.py) that runs as root. systemd starts it when `sites.json` changes and every ten minutes. It accepts only domain names from that file, writes one nginx file, restores the old one if `nginx -t` fails, and skips names that another nginx file already serves. Settings in `/etc/kemshield/sites.env`:
+
+| Variable | Meaning |
+| --- | --- |
+| `AG_CONF` | nginx file to write. Its name should sort last, so an existing website stays the default server |
+| `AG_NGINX` | Path of the nginx program |
+| `AG_ADDRESS` | Public address shown on the dashboard |
+| `AG_CERT_COMMAND` | Command that receives a domain, a web root and an output folder and writes `fullchain.pem` and `privkey.pem`. [cert-aapanel.py](../deploy/cert-aapanel.py) uses the account of an existing aaPanel. Without a certificate the website stays on HTTP |
+
+Loopback, link-local and the firewall's own addresses are refused as backends, so that a dashboard account cannot publish local services. List an exception such as `127.0.0.1:18082` in `KEM_LOCAL_BACKENDS` in `agent.env`. Limit the backend's own firewall to the gateway address, or visitors can go around the gateway.
+
 ## Roles and verification
 
 | Account | Scope |

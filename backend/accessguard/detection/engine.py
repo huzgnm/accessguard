@@ -20,6 +20,11 @@ SESSION = 8 * HOUR
 CAP = 12000
 SENSITIVE = ("/admin", "/export", "/files", "/reports")
 BLOCK_RISK = 80
+# Rules an operator can switch off. The dashboard shows the same names.
+RULES = (
+    "guess", "slow", "spray", "spread", "stuffing",
+    "scan", "signature", "rate", "admin", "model",
+)  # fmt: skip
 
 
 class Tally:
@@ -141,6 +146,7 @@ class Engine:
         self.homes = {}  # ip -> first successful login by anyone
         self.dirty = set()
         self.swept = 0
+        self.off = set()
 
     # Familiar addresses
 
@@ -209,8 +215,9 @@ class Engine:
         t.add(e.ts, ip)
         # The brute-force threshold applies per account as well as per address, so
         # rotating a few addresses does not buy extra guesses.
-        shared = t.distinct >= 2 and t.total >= self.threshold
-        if shared or t.total >= 2 * self.threshold:
+        on = "spread" not in self.off
+        shared = on and t.distinct >= 2 and t.total >= self.threshold
+        if shared or (on and t.total >= 2 * self.threshold):
             reason = f"Tấn công phân tán vào một tài khoản: {t.distinct} IP"
             if self.learned(e.user, e.ts):
                 v.bans.append(("account", e.user, reason))
@@ -228,7 +235,8 @@ class Engine:
         self.swarm.trim(e.ts)
         self.victims.trim(e.ts)
         stuffing = (
-            self.swarm.distinct >= 3 * self.threshold
+            "stuffing" not in self.off
+            and self.swarm.distinct >= 3 * self.threshold
             and self.victims.distinct >= 2 * self.threshold
         )
         reason = f"Nhồi thông tin đăng nhập từ {self.swarm.distinct} IP"
@@ -270,7 +278,9 @@ class Engine:
         elif login and e.status < 400 and e.user and e.path in ("/login", "sshd"):
             self._login(e, ip, c, v, off)
 
-        def ban(risk, reason):
+        def ban(rule, risk, reason):
+            if rule in self.off:
+                return
             v.raise_to(risk, reason)
             v.bans.append(("ip", ip, reason))
 
@@ -279,31 +289,31 @@ class Engine:
         if e.status == 401:
             failures = max(c.fails.total, c.web.total)
             if c.accounts.total >= 2 * room * self.threshold:
-                ban(87, f"Dò mật khẩu chậm: {c.accounts.total} lần sai trong 1 giờ")
+                ban("slow", 87, f"Dò mật khẩu chậm: {c.accounts.total} lần sai trong 1 giờ")
             if failures >= room * self.threshold:
-                ban(88, f"Dò mật khẩu: {failures} lần sai trong 10 phút")
+                ban("guess", 88, f"Dò mật khẩu: {failures} lần sai trong 10 phút")
             if c.accounts.distinct >= room * self.threshold:
-                ban(89, f"Rải mật khẩu: {c.accounts.distinct} tài khoản trong 1 giờ")
+                ban("spray", 89, f"Rải mật khẩu: {c.accounts.distinct} tài khoản trong 1 giờ")
         if e.signal in ("sqli", "xss", "traversal"):
             c.signals.add(e.ts, e.source)
             v.raise_to(70, "Mẫu tấn công " + LABELS[e.signal])
             if busy(c.signals) >= 2:
-                ban(92, "Mẫu tấn công " + LABELS[e.signal])
+                ban("signature", 92, "Mẫu tấn công " + LABELS[e.signal])
         if e.signal == "probe":
             c.probes.add(e.ts, e.path)
             v.raise_to(55, LABELS["probe"])
         if (e.signal == "probe" and c.probes.distinct >= 3) or (
             e.status == 404 and c.missing.distinct >= room * 15
         ):
-            ban(86, f"Dò quét đường dẫn: {c.missing.distinct} lỗi 404")
+            ban("scan", 86, f"Dò quét đường dẫn: {c.missing.distinct} lỗi 404")
         if busy(c.minute) > room * self.limit:
-            ban(84, f"Vượt giới hạn tần suất: {busy(c.minute)} yêu cầu/phút")
+            ban("rate", 84, f"Vượt giới hạn tần suất: {busy(c.minute)} yêu cầu/phút")
         if e.path.startswith("/admin") and not resident:
             v.raise_to(60, "Truy cập trang quản trị từ IP lạ")
             if e.status in (401, 403, 404):
                 c.admin.add(e.ts, e.source)
                 if busy(c.admin) >= 3:
-                    ban(85, "Dò trang quản trị từ IP lạ")
+                    ban("admin", 85, "Dò trang quản trị từ IP lạ")
         v.vector = (
             busy(c.minute), busy(c.volume), c.paths.distinct, c.missing.total,
             c.fails.total, c.fails.distinct, c.sensitive.total, int(off),
@@ -321,7 +331,7 @@ class Engine:
         scores, cutoff = model.score([v.vector for v in out])
         for e, v, s in zip(batch, out, scores):
             v.ml = round(100 * s)
-            if s < cutoff:
+            if s < cutoff or "model" in self.off:
                 continue
             # An odd pattern alone is a hint. It blocks only together with an
             # unfamiliar address, country or hour for the signed-in account.

@@ -1,0 +1,10 @@
+[Unit]
+Description=AccessGuard website publisher
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=30
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/kemshield/sites.env
+ExecStart=/usr/bin/python3 /opt/kemshield/sites.py
+TimeoutStartSec=1800

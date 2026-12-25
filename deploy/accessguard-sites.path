@@ -1,0 +1,6 @@
+[Unit]
+Description=Apply AccessGuard website changes
+[Path]
+PathChanged=/var/lib/kemshield/edge/sites.json
+[Install]
+WantedBy=multi-user.target

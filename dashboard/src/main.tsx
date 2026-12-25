@@ -31,6 +31,7 @@ import {
   Server,
   BrainCircuit,
   History,
+  ListFilter,
   LogOut,
 } from "lucide-react";
 import {
@@ -46,6 +47,7 @@ import {
   country,
   type Row,
 } from "./visuals";
+import { Rules, Websites } from "./protect";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
 type Policy = {
@@ -56,7 +58,13 @@ type Policy = {
   until: number;
   actor: string;
 };
-type Config = { threshold: number; limit: number; automatic: boolean };
+type Config = {
+  threshold: number;
+  limit: number;
+  automatic: boolean;
+  ceiling: number;
+  disabled: string[];
+};
 type Data = {
   ts: number;
   series: number[][];
@@ -82,7 +90,10 @@ const nav = [
   "Website",
   "Nhật ký kiểm toán",
   "Cài đặt",
+  "Luật tùy chỉnh",
 ];
+// The new page sits next to the related ones without renumbering the tabs.
+const order = [0, 1, 2, 3, 4, 8, 5, 6, 7];
 const icons = [
   LayoutDashboard,
   ChartNoAxesCombined,
@@ -92,12 +103,34 @@ const icons = [
   Globe2,
   History,
   Settings2,
+  ListFilter,
 ];
 const kinds: Record<string, string> = {
   ip: "Chặn IP",
   account: "Khóa tài khoản",
   trust: "IP tin cậy",
 };
+// Keys match RULES in detection/engine.py.
+const builtin: [string, string, (c: Config) => string][] = [
+  ["guess", "Dò mật khẩu", (c) => `${c.threshold} lần sai / 10 phút`],
+  ["slow", "Dò mật khẩu chậm", (c) => `${2 * c.threshold} lần sai / giờ`],
+  ["spray", "Rải mật khẩu", (c) => `${c.threshold} tài khoản / giờ`],
+  [
+    "spread",
+    "Tấn công phân tán",
+    (c) => `${c.threshold} lần sai, từ 2 IP lạ`,
+  ],
+  [
+    "stuffing",
+    "Nhồi thông tin đăng nhập",
+    (c) => `${3 * c.threshold} IP lạ, ${2 * c.threshold} tài khoản`,
+  ],
+  ["scan", "Dò quét đường dẫn", () => "15 lỗi 404 hoặc 3 tệp nhạy cảm"],
+  ["signature", "SQLi, XSS, traversal", () => "2 yêu cầu / 10 phút"],
+  ["rate", "Tần suất", (c) => `trên ${c.limit} yêu cầu / phút`],
+  ["admin", "Trang quản trị từ IP lạ", () => "3 lần bị từ chối"],
+  ["model", "Hành vi bất thường", () => "Isolation Forest kèm IP lạ"],
+];
 const signals: Record<string, string> = {
   sqli: "SQL Injection",
   xss: "XSS",
@@ -375,7 +408,7 @@ function LoginGate() {
           </div>
         </div>
         <h1>Đăng nhập quản trị</h1>
-        <p>Môi trường thử nghiệm doanh nghiệp</p>
+        <p>Tường lửa ứng dụng web</p>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -530,17 +563,23 @@ function App({ who, out }: { who: User; out: () => void }) {
         body: JSON.stringify(body),
       });
       const v = await r.json();
-      if (!r.ok)
+      if (!r.ok) {
+        const found = Array.isArray(v.detail) ? v.detail[0] : null;
         throw Error(
           typeof v.detail === "string"
             ? v.detail
-            : "Kiểm tra lại các trường đã nhập",
+            : found?.type === "value_error"
+              ? found.msg.replace("Value error, ", "")
+              : "Kiểm tra lại các trường đã nhập",
         );
+      }
       close();
       refresh((x) => x + 1);
       tell("Đã lưu thay đổi");
+      return true;
     } catch (e) {
       tell(e instanceof Error ? e.message : "Không thể lưu");
+      return false;
     } finally {
       working(false);
     }
@@ -628,7 +667,8 @@ function App({ who, out }: { who: User; out: () => void }) {
           </button>
         </div>
         <nav>
-          {nav.map((name, i) => {
+          {order.map((i) => {
+            const name = nav[i];
             const Icon = icons[i];
             return (
               <div key={name}>
@@ -664,7 +704,7 @@ function App({ who, out }: { who: User; out: () => void }) {
           <div>
             {viewer ? "Giám sát viên" : "Quản trị viên"}
             <small>
-              {who.stage ? "Staging · " + who.user : "Phòng lab cục bộ"}
+              {who.stage ? who.user : "Chạy trên máy này"}
             </small>
           </div>
         </div>
@@ -863,7 +903,7 @@ function App({ who, out }: { who: User; out: () => void }) {
                   <p>
                     {demo
                       ? "Chính sách mô phỏng chỉ điều chỉnh các dòng sự kiện mẫu, không thay đổi biểu đồ tổng hợp và proxy thật."
-                      : "Chặn IP áp dụng tại proxy lab. Tài khoản được kiểm tra qua API quyết định của ứng dụng. IP tin cậy được ưu tiên."}
+                      : "Chặn IP áp dụng tại gateway. Tài khoản được kiểm tra qua API quyết định của ứng dụng. IP tin cậy được ưu tiên."}
                   </p>
                   {d.policies.map((p) => (
                     <div key={p.id} className="record">
@@ -892,13 +932,30 @@ function App({ who, out }: { who: User; out: () => void }) {
                   )}
                 </section>
               )}
-              {tab === 5 && (
+              {tab === 5 && !demo && (
+                <Websites
+                  {...{ change, viewer, busy, reload }}
+                  counts={d.sites}
+                  open={(name) => {
+                    setSite(name);
+                    jump(1);
+                  }}
+                />
+              )}
+              {tab === 8 &&
+                (demo ? (
+                  <section className="panel body">
+                    <h2>Luật tùy chỉnh</h2>
+                    <p>Chuyển sang Thực tế để thêm và sửa luật.</p>
+                  </section>
+                ) : (
+                  <Rules {...{ change, viewer, busy, reload }} />
+                ))}
+              {tab === 5 && demo && (
                 <section className="panel body">
                   <h2>Website ghi nhận trong nhật ký</h2>
                   <p>
-                    {demo
-                      ? "Ba tên miền ví dụ của phòng lab."
-                      : "Proxy lab chuyển tiếp localhost tới ứng dụng mẫu. Các tên miền khác được lấy từ log agent."}
+                    Ba tên miền ví dụ. Chuyển sang Thực tế để thêm website.
                   </p>
                   {d.domains
                     .filter((s) => !site || site === s)
@@ -958,6 +1015,10 @@ function App({ who, out }: { who: User; out: () => void }) {
                           threshold: +String(f.get("threshold")),
                           limit: +String(f.get("limit")),
                           automatic: f.has("automatic"),
+                          ceiling: +String(f.get("ceiling")),
+                          disabled: builtin
+                            .map(([k]) => k)
+                            .filter((k) => !f.has("rule-" + k)),
                         });
                       }}
                     >
@@ -984,6 +1045,21 @@ function App({ who, out }: { who: User; out: () => void }) {
                             defaultValue={d.config.limit}
                           />
                         </label>
+                        <p>
+                          Một trang thật tải nhiều tệp cùng lúc. Nên đặt từ 300
+                          trước khi bật chặn tự động.
+                        </p>
+                        <label>
+                          Trần cứng mỗi IP / phút, vượt là chặn ngay
+                          <input
+                            name="ceiling"
+                            type="number"
+                            required
+                            min="60"
+                            max="100000"
+                            defaultValue={d.config.ceiling}
+                          />
+                        </label>
                         <label className="check">
                           <input
                             type="checkbox"
@@ -992,35 +1068,30 @@ function App({ who, out }: { who: User; out: () => void }) {
                           />{" "}
                           Tự động chặn IP và khóa tạm tài khoản
                         </label>
+                        <h2>Luật có sẵn</h2>
+                        <p>
+                          Bỏ chọn để tắt chặn tự động của luật đó. IP quen thuộc
+                          của tổ chức được nhân đôi ngưỡng đếm.
+                        </p>
+                        {builtin.map(([key, name, detail]) => (
+                          <label className="check toggle-rule" key={key}>
+                            <input
+                              type="checkbox"
+                              name={"rule-" + key}
+                              defaultChecked={!d.config.disabled.includes(key)}
+                            />
+                            <span>
+                              {name}
+                              <small>{detail(d.config)}</small>
+                            </span>
+                          </label>
+                        ))}
                         <button className="primary">
                           <Check />
                           Lưu thay đổi
                         </button>
                       </fieldset>
                     </form>
-                  </section>
-                  <section className="panel body">
-                    <h2>Luật đang áp dụng</h2>
-                    {[
-                      ["Dò mật khẩu", `${d.config.threshold} lần sai / 10 phút`],
-                      ["Dò mật khẩu chậm", `${2 * d.config.threshold} lần sai / giờ`],
-                      ["Rải mật khẩu", `${d.config.threshold} tài khoản / giờ`],
-                      ["Tấn công phân tán", `${d.config.threshold} lần sai, từ 2 IP lạ`],
-                      ["Nhồi thông tin đăng nhập", `${3 * d.config.threshold} IP lạ, ${2 * d.config.threshold} tài khoản`],
-                      ["Dò quét đường dẫn", "15 lỗi 404 hoặc 3 tệp nhạy cảm"],
-                      ["SQLi, XSS, traversal", "2 yêu cầu / 10 phút"],
-                      ["Tần suất", `trên ${d.config.limit} yêu cầu / phút`],
-                      ["Trang quản trị từ IP lạ", "3 lần bị từ chối"],
-                      ["Hành vi bất thường", "Isolation Forest kèm IP lạ"],
-                    ].map(([k, v]) => (
-                      <div className="record" key={k}>
-                        <ShieldCheck />
-                        {k}
-                        <div className="spacer" />
-                        {v}
-                      </div>
-                    ))}
-                    <p>IP quen thuộc của tổ chức được nhân đôi ngưỡng đếm.</p>
                   </section>
                   <section className="panel body">
                     <h2>Trạng thái dịch vụ</h2>
@@ -1041,7 +1112,6 @@ function App({ who, out }: { who: User; out: () => void }) {
                     ))}
                     <p>
                       Cấu hình kênh cảnh báo bằng biến môi trường khi khởi động.
-                      Lab chỉ dùng trên máy cá nhân.
                     </p>
                   </section>
                 </div>
@@ -1070,7 +1140,7 @@ function App({ who, out }: { who: User; out: () => void }) {
                 <X />
               </button>
             </div>
-            <p>{demo ? "Mô phỏng" : "Thực tế · Ảnh hưởng tới lab"}</p>
+            <p>{demo ? "Mô phỏng" : "Thực tế"}</p>
             {event && (
               <>
                 {[

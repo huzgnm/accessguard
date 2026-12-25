@@ -39,7 +39,7 @@ def main():
         or not (root / "dashboard/dist/index.html").is_file()
     ):
         raise SystemExit("Chạy scripts/setup.sh trước.")
-    for port in [8765, 18081, 18082, 18443]:
+    for port in [8765, 18080, 18081, 18082, 18443]:
         with socket.socket() as sock:
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 raise SystemExit(f"Cổng {port} đang bận")

@@ -62,6 +62,8 @@ for name in folders:
                 ".css",
                 ".sh",
                 ".service",
+                ".path",
+                ".timer",
                 ".txt",
                 ".json",
                 ".csv",
