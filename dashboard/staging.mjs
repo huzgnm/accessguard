@@ -57,7 +57,7 @@ try {
   await admin.locator("input[name=user]").waitFor();
   assert.equal((await ctx.request.get(base + "/api/overview")).status(), 401);
   await signin(admin, "admin");
-  await admin.waitForSelector(".earth");
+  await admin.waitForSelector(".planet");
   const first = await overview();
   assert.equal(first.database, "postgresql");
   assert(first.gateway); assert(first.origin);
@@ -118,10 +118,10 @@ try {
   await admin.screenshot({ path: "../.runtime/real-events.png" });
   await admin.getByTitle("Đăng xuất").click();
   await signin(admin, "viewer");
-  await admin.waitForSelector(".earth");
-  await admin.getByRole("button", { name: "Chính sách", exact: true }).click();
+  await admin.waitForSelector(".planet");
+  await admin.getByRole("button", { name: "Cho phép & Chặn", exact: true }).click();
   assert(
-    await admin.getByRole("button", { name: "Thêm chính sách" }).isDisabled(),
+    await admin.getByRole("button", { name: "Thêm IP, tài khoản" }).isDisabled(),
   );
   assert.equal(
     (
