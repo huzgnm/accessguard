@@ -2,6 +2,6 @@
 Description=Recheck AccessGuard DNS records and certificates
 [Timer]
 OnBootSec=2min
-OnUnitInactiveSec=10min
+OnUnitInactiveSec=1min
 [Install]
 WantedBy=timers.target

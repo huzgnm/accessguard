@@ -91,12 +91,17 @@ def pointed(domain):
     probe.write_text(token)
     probe.chmod(0o644)
     try:
-        found = run(
-            "curl", "-sSLk", "--max-time", "8", "--max-redirs", "2",
-            "--proto", "=http,https", "--proto-redir", "=http,https",
-            f"http://{domain}/.well-known/acme-challenge/{probe.name}",
-        )  # fmt: skip
-        return found.stdout == token
+        # The local resolver may remember for a long time that a new name did not exist,
+        # so ask a public one first.
+        for resolver in (("--doh-url", "https://cloudflare-dns.com/dns-query"), ()):
+            found = run(
+                "curl", "-sSLk", "--max-time", "8", "--max-redirs", "2", *resolver,
+                "--proto", "=http,https", "--proto-redir", "=http,https",
+                f"http://{domain}/.well-known/acme-challenge/{probe.name}",
+            )  # fmt: skip
+            if found.stdout == token:
+                return True
+        return False
     finally:
         probe.unlink()
 

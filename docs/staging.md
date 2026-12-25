@@ -54,7 +54,7 @@ A request for a protected website passes nginx, which terminates TLS, then the g
 
 Request bodies are not inspected. The browser check is off for new websites, because search engines, webhooks and API clients cannot pass it.
 
-[install-sites.sh](../deploy/install-sites.sh) installs a [publisher](../deploy/sites.py) that runs as root. systemd starts it when `sites.json` changes and every ten minutes. It accepts only domain names from that file, writes one nginx file, restores the old one if `nginx -t` fails, and skips names that another nginx file already serves. Settings in `/etc/kemshield/sites.env`:
+[install-sites.sh](../deploy/install-sites.sh) installs a [publisher](../deploy/sites.py) that runs as root. systemd starts it when `sites.json` changes and every minute. It accepts only domain names from that file, writes one nginx file, restores the old one if `nginx -t` fails, and skips names that another nginx file already serves. Settings in `/etc/kemshield/sites.env`:
 
 | Variable | Meaning |
 | --- | --- |
