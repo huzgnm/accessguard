@@ -3,7 +3,7 @@
 import time
 from typing import Literal
 from pydantic import BaseModel, Field, IPvAnyAddress, field_validator, model_validator
-from .detection.signatures import inspect
+from .detection.signatures import CATALOG, inspect
 
 
 def now():
@@ -21,8 +21,9 @@ class Entry(BaseModel):
     status: int = Field(200, ge=100, le=599)
     decision: Literal["allow", "block", "challenge"] = "allow"
     ts: int = Field(default_factory=now, ge=0, le=2147483647)
-    signal: Literal["", "sqli", "xss", "traversal", "probe"] = ""
+    signal: str = Field("", max_length=20)  # a key of attacks.json
     rule: int = Field(0, ge=0)  # operator rule that decided, set by the gateway
+    limit: Literal["", "access", "attack", "error"] = ""  # rate limit just exceeded
 
     @model_validator(mode="before")
     @classmethod
@@ -41,6 +42,13 @@ class Entry(BaseModel):
             if isinstance(data.get(key), str):
                 data[key] = data[key].replace("\x00", "").strip()
         return data
+
+    @field_validator("signal")
+    @classmethod
+    def listed(cls, value):
+        if value and value not in CATALOG:
+            raise ValueError("Mẫu tấn công không tồn tại")
+        return value
 
     @field_validator("ip")
     @classmethod

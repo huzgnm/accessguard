@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
 from zoneinfo import ZoneInfo
 
-FIELDS = "ip site path method ts user status decision country signal rule".split()
+FIELDS = "ip site path method ts user status decision country signal rule limit".split()
 MONTHS = {
     m: i
     for i, m in enumerate(

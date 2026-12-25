@@ -49,6 +49,8 @@ def main():
         key.write_text(secrets.token_urlsafe(36))
     os.environ.setdefault("KEM_AGENT_TOKEN", key.read_text().strip())
     os.environ["KEM_LOCAL_DEMO"] = "1"
+    # Lets the dashboard add a test website that points to the sample application.
+    os.environ.setdefault("KEM_LOCAL_BACKENDS", "127.0.0.1:18082")
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     start(

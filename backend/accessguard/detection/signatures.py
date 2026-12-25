@@ -14,6 +14,8 @@ PATTERNS = {
         Path(__file__).with_name("signatures.json").read_text()
     ).items()
 }
+# Attack modules of the gateway, described in one file for both sides.
+CATALOG = json.loads(Path(__file__).with_name("attacks.json").read_text())
 LABELS = {
     "sqli": "SQL Injection",
     "xss": "XSS",

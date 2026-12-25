@@ -20,7 +20,7 @@ from .db import (
     familiar,
     filters,
 )
-from . import demo, alerts, auth, sites as web
+from . import demo, alerts, auth, shield, stats, sites as web
 from .detection.engine import Engine, HOUR, RULES
 from .detection.model import train
 from .parsers.logs import parse
@@ -77,8 +77,11 @@ def blocked(c):
 
 
 def sync(c):
-    write_file(EDGE / "policy.json", {"blocked": blocked(c)})
-    write_file(EDGE / "sites.json", web.snapshot(c, options(c)["ceiling"]))
+    trusted = {
+        p["target"]: p["until"] for p in active(c, "live") if p["kind"] == "trust"
+    }
+    write_file(EDGE / "policy.json", {"blocked": blocked(c), "trusted": trusted})
+    write_file(EDGE / "sites.json", web.snapshot(c, options(c)))
 
 
 def expire(c):
@@ -88,17 +91,20 @@ def expire(c):
 
 
 def options(c):
+    saved = {
+        k: json.loads(v)
+        for k, v in c.execute(select(settings)).all()
+        if not k.startswith("_")
+    }
     return {
         "threshold": 5,
         "limit": 60,
         "automatic": False,
         "ceiling": 600,
         "disabled": [],
-        **{
-            k: json.loads(v)
-            for k, v in c.execute(select(settings)).all()
-            if not k.startswith("_")
-        },
+        **saved,
+        "modules": {**shield.MODULES, **saved.get("modules", {})},
+        "limits": {**shield.LIMITS, **saved.get("limits", {})},
     }
 
 
@@ -200,7 +206,12 @@ def record(c, batch):
     held = {(p["kind"], p["target"]) for p in ps}
     batch = sorted(batch, key=lambda e: e.ts)
     entries = []
-    for e, v in zip(batch, brain.process(batch)):
+    modes = cfg["modules"]
+    view = [
+        e.model_copy(update={"signal": ""}) if shield.muted(e, modes) else e
+        for e in batch
+    ]
+    for e, v in zip(batch, brain.process(view)):
         if abs(now() - e.ts) <= FRESH:
             for kind, target, reason in v.bans:
                 if (kind, target) in held:
@@ -216,17 +227,36 @@ def record(c, batch):
                     notify((kind, target), f"{reason} · {target} · chưa chặn")
             if v.soft and v.risk >= 65 and not v.bans:
                 notify(("login", str(e.ip)), f"{v.reason} · {v.user} · {e.ip}")
+            limit = cfg["limits"].get(e.limit)
+            if (
+                limit
+                and e.source == "proxy"
+                and limit["action"] == "block"
+                and str(e.ip) not in trusted
+                and ("ip", str(e.ip)) not in held
+            ):
+                why = shield.LIMIT_NAMES[e.limit]
+                why += f": {limit['count']} lần trong {limit['seconds']} giây"
+                body = Policy(
+                    kind="ip", target=str(e.ip), reason=why, minutes=limit["minutes"]
+                )
+                put(c, "live", body, shield.ACTOR)
+                held.add(("ip", str(e.ip)))
+                notify(("ip", str(e.ip)), f"{why} · {e.ip}")
         known_sites.add(e.site)
+        note = shield.reason(e)
+        if note:
+            v.raise_to(40 if e.decision == "allow" else 70, note)
         entries.append(
             dict(
-                **e.model_dump(exclude={"ip", "decision", "rule"}),
+                **e.model_dump(exclude={"ip", "decision", "rule", "limit"}),
                 ip=str(e.ip),
                 action=e.decision,
                 risk=min(100, v.risk),
                 ml=v.ml,
                 reason=f"Luật tùy chỉnh · {names[e.rule]}"
                 if e.rule in names
-                else v.reason,
+                else note or v.reason,
             )
         )
     c.execute(insert(events), entries)
@@ -246,6 +276,7 @@ def recall():
     global brain
     fresh = Engine()
     with engine.connect() as c:
+        modes = options(c)["modules"]
         for r in c.execute(select(familiar)):
             fresh.remember(r.user, r.ip, r.first, r.last, r.count, r.country)
         past = c.execute(
@@ -263,6 +294,8 @@ def recall():
             path=r.path, user=r.user, country=r.country or "", status=r.status,
             decision=r.action, ts=r.ts, signal=r.signal or "",
         )  # fmt: skip
+        if shield.muted(e, modes):
+            e.signal = ""
         fresh.observe(e, r.ip)
     fresh.familiar = counts
     fresh.dirty.clear()
@@ -430,7 +463,11 @@ async def local_only(request: Request, call_next):
 
 
 web.connect(writing, history, sync)
-app.include_router(web.router)
+shield.connect(
+    writing=writing, history=history, store=store, options=options, publish=sync
+)
+for part in (web, shield, stats):
+    app.include_router(part.router)
 app.post("/api/login")(auth.login)
 app.post("/api/logout")(auth.logout)
 
@@ -561,16 +598,18 @@ def live(c, t, seconds, site):
 
 @app.get("/api/overview")
 def overview(mode: Mode = "demo", minutes: int = 15, site: str = ""):
-    if minutes not in (5, 15, 60):
+    if minutes not in stats.RANGES:
         raise HTTPException(422, "Khoảng thời gian không hợp lệ")
     t = now()
     with engine.connect() as c:
         ps = active(c, mode)
         if mode == "demo":
             series, items, countries, sites = demo.overview(t, minutes * 60, site, ps)
+            extra = demo.figures(t, series, items, countries, site)
             domains = demo.SITES
         else:
             series, items, countries, sites = live(c, t, minutes * 60, site)
+            extra = stats.figures(c, t, minutes * 60, site)
             domains = sorted({*known_sites, *(s["name"] for s in web.listed(c))})[:100]
         log = rows(
             c,
@@ -595,6 +634,8 @@ def overview(mode: Mode = "demo", minutes: int = 15, site: str = ""):
             gateway=heartbeat.exists() and t - heartbeat.stat().st_mtime < 4,
             dropped=(EDGE / "overflow").exists(),
             database=engine.dialect.name,
+            located=(EDGE / "geo.tsv").exists(),
+            **extra,
         )
 
 

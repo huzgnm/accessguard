@@ -6,7 +6,7 @@ from hashlib import sha256
 import re
 
 root = Path(__file__).resolve().parents[1]
-out = root / "artifacts" / "kemshield-source.zip"
+out = root / "artifacts" / "accessguard-source.zip"
 out.parent.mkdir(exist_ok=True)
 folders = [
     "backend/accessguard",
@@ -20,10 +20,11 @@ folders = [
     "deploy",
     "scripts",
     "notices",
+    "docs/images",
 ]
 files = [
     "README.md",
-    "README.vi.md",
+    "README.en.md",
     "CONTRIBUTING.md",
     "docs/reference.md",
     "docs/staging.md",
@@ -58,6 +59,7 @@ for name in folders:
                 ".ts",
                 ".tsx",
                 ".svg",
+                ".png",
                 ".md",
                 ".css",
                 ".sh",
@@ -78,13 +80,13 @@ with ZipFile(tmp, "w", ZIP_DEFLATED) as z:
         f = root / name
         if f.resolve() != f or not f.is_file():
             raise ValueError(name)
-        data = f.read_text()
+        data = f.read_bytes().decode(errors="ignore")
         if re.search(
             r"(?m)^-----BEGIN [A-Z ]*PRIVATE KEY-----|^ssh-ed25519 [A-Za-z0-9+/]{30,}|/(?:Users|Volumes)/[^/\s]+/",
             data,
         ):
             raise ValueError("Check private data in " + name)
-        z.write(f, "kemshield/" + name)
+        z.write(f, "accessguard/" + name)
 with ZipFile(tmp) as z:
     assert z.testzip() is None
 tmp.replace(out)

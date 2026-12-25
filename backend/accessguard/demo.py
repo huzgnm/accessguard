@@ -3,6 +3,7 @@
 from functools import lru_cache
 from random import Random
 from math import sin
+from collections import Counter
 
 COUNTRIES = [
     "US",
@@ -23,6 +24,14 @@ COUNTRIES = [
     "NL",
 ]
 SITES = ["portal.example", "api.example", "shop.example"]
+ATTACKS = {
+    "sqli": "SQL Injection",
+    "xss": "Cross-site Scripting (XSS)",
+    "probe": "Dò tệp nhạy cảm",
+    "traversal": "Vượt thư mục (Path traversal)",
+    "scanner": "Công cụ quét tự động",
+    "cmdi": "Chèn lệnh hệ điều hành",
+}
 WEIGHTS = [22, 16, 13, 11, 9, 6, 5, 4, 3, 3, 2, 2, 1, 1, 1, 1]
 
 
@@ -79,8 +88,12 @@ def demo_row(ts, site, i):
     }[e["action"]]
     if denied and e["user"]:
         reason = f"Dò mật khẩu: {r.randint(5, 11)} lần sai trong 10 phút"
+    signal = ""
+    if denied and e["source"] == "proxy" and r.random() < 0.45:
+        signal = r.choices(list(ATTACKS), [9, 7, 5, 4, 3, 2])[0]
+        reason = "Chặn " + ATTACKS[signal]
     risk, ml = r.randint(low, high), r.randint(56, 74) if denied else r.randint(36, 52)
-    return dict(**e, risk=risk, ml=ml, reason=reason)
+    return dict(**e, risk=risk, ml=ml, reason=reason, signal=signal)
 
 
 def overview(now, seconds, site, policies):
@@ -92,9 +105,11 @@ def overview(now, seconds, site, policies):
     by_country = {c: 0 for c in COUNTRIES}
     for t in range(end - seconds, end, width):
         a = b = c = 0
-        for tick in range(t, t + width, 5):
+        # A long period is sampled, otherwise it would take seconds to draw.
+        step = 5 if width <= 60 else width // 20 * 5
+        for tick in range(t, t + width, step):
             for s in sites:
-                x, y, z = bucket(tick, s)
+                x, y, z = (v * (step // 5) for v in bucket(tick, s))
                 a += x
                 b += y
                 c += z
@@ -122,3 +137,31 @@ def overview(now, seconds, site, policies):
                 e.update(action="block", reason=p["reason"], risk=95)
         rows.append(e)
     return series, rows, counts, totals
+
+
+def figures(now, series, rows, blocked, site):
+    """Same shape as stats.figures. Rankings come from the sample rows."""
+    total, stopped, checked = (sum(p[i] for p in series) for i in (1, 2, 3))
+    total += stopped + checked
+    sites = [site] if site in SITES else SITES
+    bad = [e for e in rows if e["action"] == "block"]
+    spread = {c: total * w // sum(WEIGHTS) for c, w in zip(COUNTRIES, WEIGHTS)}
+
+    def rank(key):
+        return [[*k, n] for k, n in Counter(map(key, bad)).most_common(8)]
+
+    return {
+        "totals": dict(
+            requests=total, blocked=stopped, challenged=checked, visitors=720,
+            attackers=len({e["ip"] for e in bad}), errors4=total // 41, errors5=total // 900,
+        ),
+        "pulse": [
+            sum(sum(bucket(t - t % 5, s)) for s in sites) // 5
+            for t in range(now - 59, now + 1)
+        ],
+        "origins": {c: max(n, blocked.get(c, 0)) for c, n in spread.items()},
+        "kinds": dict(Counter(e["signal"] for e in bad if e["signal"]).most_common()),
+        "attackers": rank(lambda e: (e["ip"], e["country"])),
+        "targets": rank(lambda e: (e["site"], e["path"])),
+        "causes": rank(lambda e: (e["reason"],)),
+    }  # fmt: skip

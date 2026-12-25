@@ -123,12 +123,10 @@ edit(
         ('"net/http"', '"os"'),
     ],
 )
-for name in ("kem.go", "sites.go"):
+for name in ("kem.go", "sites.go", "shield.go"):
     shutil.copy(root / "gateway" / name, src / "core/server" / name)
-shutil.copy(
-    root / "backend/accessguard/detection/signatures.json",
-    src / "core/server/signatures.json",
-)
+for name in ("signatures.json", "attacks.json"):
+    shutil.copy(root / "backend/accessguard/detection" / name, src / "core/server" / name)
 os.environ.update(GOCACHE=str(runtime / "gocache"), GOPATH=str(runtime / "gopath"))
 go = runtime / "go/bin/go"
 subprocess.run(

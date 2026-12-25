@@ -1,6 +1,6 @@
 # Contributing to AccessGuard
 
-Start with the [local lab](README.md#quick-start). Use synthetic events, a disposable database and a checkout with no staging credentials. The dashboard text is in Vietnamese. When changing setup or user-facing behavior, update both [README.md](README.md) and [README.vi.md](README.vi.md).
+Start with the [local lab](README.en.md#quick-start). Use synthetic events, a disposable database and a checkout with no staging credentials. The dashboard text is in Vietnamese. When changing setup or user-facing behavior, update both [README.md](README.md) and [README.en.md](README.en.md).
 
 ## Source tree
 
@@ -11,7 +11,7 @@ Start with the [local lab](README.md#quick-start). Use synthetic events, a dispo
 | [backend/tests](backend/tests/) | Isolated API, policy and parser tests |
 | [agent](agent/) | File collector, checkpoint handling and the nftables enforcer |
 | [evaluation](evaluation/) | Labelled log generator, replay, Fail2ban comparison, benchmark and live demo |
-| [dashboard/src](dashboard/src/) | React and TypeScript interface, SVG charts and styles |
+| [dashboard/src](dashboard/src/) | React and TypeScript interface, charts, globe and styles |
 | [lab](lab/) | Local HTTP origin and the separate employee portal |
 | [scripts](scripts/) | Setup, launcher, verification and source packaging |
 | [deploy](deploy/) | Private staging service and installation templates |
@@ -22,7 +22,7 @@ Run `sh scripts/setup.sh` once from the repository root. It creates `backend/.ve
 
 Start `python3 scripts/lab.py` and wait for the dashboard URL. To work on the UI, open another terminal and run `npm --prefix dashboard run dev`. The Vite server starts on `127.0.0.1:5173` by default and forwards `/api` requests to the local API. The dashboard served on port 8765 uses the last production build.
 
-Edit [gateway/kem.go](gateway/kem.go) or [gateway/prepare.py](gateway/prepare.py) for gateway changes. Stop the lab and run `python3 gateway/prepare.py` to rebuild. It keeps an existing configuration and certificate. Changes inside `.runtime/gateway-build/` are overwritten during preparation. When updating the upstream revision, review the source changes, the pinned digest, the patch operations and the notices together.
+Edit the Go files in [gateway](gateway/) or [gateway/prepare.py](gateway/prepare.py) for gateway changes. Attack patterns are in [attacks.json](backend/accessguard/detection/attacks.json). Stop the lab and run `python3 gateway/prepare.py` to rebuild. It keeps an existing configuration and certificate. Changes inside `.runtime/gateway-build/` are overwritten during preparation. When updating the upstream revision, review the source changes, the pinned digest, the patch operations and the notices together.
 
 ## Verification
 
@@ -31,6 +31,7 @@ With the lab stopped, check the backend, compile the UI and exercise the local H
 ```sh
 backend/.venv/bin/python -m pytest -q backend/tests
 npm --prefix dashboard run build
+scripts/test-gateway.sh
 sh scripts/check-lab.sh
 ```
 
@@ -44,6 +45,6 @@ For UI changes, start the lab again and run `(cd dashboard && node smoke.mjs)` w
 
 Describe the behavior you changed, how to reproduce it locally and which checks you ran. Include a regression test for changes to parsers, policy precedence, expiry or event counting. Use documentation IP addresses and synthetic accounts in examples.
 
-Exclude credentials, private endpoints, runtime files, real access logs and identifying screenshots from commits and issue reports. Check `git diff --cached` before committing. Use [GitHub issues](https://github.com/huzgnm/kemshield/issues) for ordinary bugs and feature requests. Keep sensitive reports out of public issues.
+Exclude credentials, private endpoints, runtime files, real access logs and identifying screenshots from commits and issue reports. Check `git diff --cached` before committing. Use [GitHub issues](https://github.com/huzgnm/accessguard/issues) for ordinary bugs and feature requests. Keep sensitive reports out of public issues.
 
-To build a shareable source archive, run `python3 scripts/package.py`. Review its file list when adding a source directory or a new file type. The archive is written to `artifacts/kemshield-source.zip`.
+To build a shareable source archive, run `python3 scripts/package.py`. Review its file list when adding a source directory or a new file type. The archive is written to `artifacts/accessguard-source.zip`.

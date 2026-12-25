@@ -1,6 +1,6 @@
 # Configuration and API
 
-[Getting started](../README.md#quick-start) · [Tiếng Việt](../README.vi.md) · [Private staging](staging.md)
+[Getting started](../README.en.md#quick-start) · [Tiếng Việt](../README.md) · [Private staging](staging.md)
 
 All examples assume a running local lab. Run shell commands from the repository root. The API listens at `http://127.0.0.1:8765` and accepts the local host names `127.0.0.1` and `localhost`.
 
@@ -55,11 +55,11 @@ To use the default local setup, start in a shell without a service-specific `DAT
 | `user` | Optional account name, up to 80 characters |
 | `status` | Integer from 100 through 599. Defaults to 200 |
 | `decision` | `allow`, `challenge` or `block`. Defaults to `allow`. The overview returns this field as `action` |
-| `country` | Empty or two uppercase letters provided by the source. No GeoIP lookup runs in the lab |
-| `signal` | Attack pattern found by the sender: `sqli`, `xss`, `traversal`, `probe` or empty. The API fills it from `path` when empty |
+| `country` | Empty or two uppercase letters. The gateway fills it when [location data](#location-data) is installed |
+| `signal` | Key of an [attack module](#attack-modules) or empty. The API fills `sqli`, `xss`, `traversal` or `probe` from `path` when empty |
 | `ts` | Unix seconds, from 0 through 2147483647. Defaults to ingestion time. The agent endpoint rejects times more than 30 seconds in the future |
 
-Status and decision are independent fields. For instance, an Nginx line with status 404 contributes to the HTTP error count. The parser leaves its decision at the default. A proxy event records the forwarding decision and does not capture the origin response status.
+Status and decision are independent fields. For instance, an Nginx line with status 404 contributes to the HTTP error count. The parser leaves its decision at the default. A proxy event records the forwarding decision with the status the origin returned.
 
 ### Collector
 
@@ -67,7 +67,7 @@ Status and decision are independent fields. For instance, an Nginx line with sta
 agent/collect.py {nginx,ssh,app} FILE [--site SITE] [--url BASE_URL] [--follow] [--checkpoint FILE]
 ```
 
-Use the [one-record example](../README.md#import-an-application-event) for a first run. The three input formats differ in how they assign time.
+Use the [one-record example](../README.en.md#import-an-application-event) for a first run. The three input formats differ in how they assign time.
 
 | Format | Input | Timestamp |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ The application must still verify credentials, decide how to handle an unavailab
 
 ## Rules and scoring
 
-The [engine](../backend/accessguard/detection/engine.py) keeps sliding windows in memory and restores the last hour from the database at startup. Run a single API process. Time comes from the events, so a replayed log gives the same result as live traffic. Change the settings in **Cài đặt** as an administrator.
+The [engine](../backend/accessguard/detection/engine.py) keeps sliding windows in memory and restores the last hour from the database at startup. Run a single API process. Time comes from the events, so a replayed log gives the same result as live traffic. Change the settings under **Hành vi đăng nhập** as an administrator.
 
 | Setting | Initial value | Use |
 | --- | --- | --- |
@@ -135,9 +135,42 @@ An automatic block requires an event from the last five minutes. Loopback and tr
 
 An automatic account lock does not apply to addresses familiar to that account. An operator's lock applies everywhere except trusted addresses. A trusted IP takes precedence over both in the application decision API. An address cannot have both an active IP block and a trust entry. Remove the current entry before changing its type. A trust entry never disables the independent checks inside balooProxy.
 
-The patterns in [signatures.json](../backend/accessguard/detection/signatures.json) are shared by the API and the gateway. Rebuild the gateway after changing them.
+The patterns in [signatures.json](../backend/accessguard/detection/signatures.json) classify URLs found in logs. The gateway has its own [attack modules](#attack-modules).
 
 The [Isolation Forest](../backend/accessguard/detection/model.py) reads eight features of the last ten minutes: requests in the last minute, requests, distinct paths, 404 responses, failed sign-ins, failed accounts, sensitive pages and an off-hours flag (before 07:00, from 19:00 or on Sunday, UTC+7). It is fitted at startup from 8,000 normal windows in `baseline.csv`. A file with the same name in `KEM_RUNTIME` takes precedence. The outlier cutoff is the 99.5th percentile of the training scores. The `ml` field is the negative value of `score_samples` multiplied by 100. Neither `ml` nor `risk` is a calibrated attack probability.
+
+## Attack modules
+
+[attacks.json](../backend/accessguard/detection/attacks.json) defines 17 modules for the gateway: `sqli`, `xss`, `php`, `java`, `asp`, `deserial`, `include`, `cmdi`, `traversal`, `ssti`, `nosql`, `xxe`, `ssrf`, `crlf`, `upload`, `scanner` and `probe`. The gateway decodes the path, query, form fields, JSON, XML and multipart parts, up to the first 32 KB of the body. The website still receives the whole body.
+
+| Mode | Effect |
+| --- | --- |
+| `off` | The module does not run |
+| `audit` | A match is recorded and the request passes |
+| `balance` | Blocks clear attacks. Default |
+| `strict` | Adds broader patterns that also match some ordinary requests |
+
+A website whose attack protection is switched off records matches without blocking. Patterns use Go's RE2 syntax, which runs in linear time. Rebuild the gateway after changing the file and run `scripts/test-gateway.sh`.
+
+## Rate limits
+
+The gateway counts per address over a sliding window. An address over a limit is held for the configured time, and the API turns that into a policy that can be lifted under **HTTP Flood**. Trusted addresses are exempt.
+
+| Limit | Default | Counts |
+| --- | --- | --- |
+| `access` | 300 in 60 seconds, browser check for 30 minutes | Every request |
+| `attack` | 10 in 60 seconds, blocked for 30 minutes | Requests blocked by a module |
+| `error` | 20 in 10 seconds, blocked for 30 minutes | Responses with status 403 or 404 |
+
+The separate `ceiling` setting is a hard limit per minute. Requests above it are refused at once.
+
+## Location data
+
+The map, the country column and the country rules need `geo.tsv` in the gateway's working directory. [deploy/geo.py](../deploy/geo.py) builds it from a GeoLite2 country list in JSON, such as the one aaPanel installs. The gateway reads the file at startup. The data belongs to MaxMind and is not part of this repository.
+
+```sh
+python3 deploy/geo.py GeoLite2-Country.json geo.tsv
+```
 
 ## Host firewall
 
@@ -160,9 +193,15 @@ The dashboard uses an operator session cookie in staging. For requests that chan
 | `GET /api/overview` | Read events, aggregates, policies, audit history, service state and live rule settings |
 | `POST /api/policies/{mode}` | Create a policy using `kind`, `target`, `minutes` and `reason` |
 | `DELETE /api/policies/{mode}/{id}` | Remove a policy from its own mode |
-| `PUT /api/config` | Save `threshold`, `limit` and `automatic` together for live processing |
+| `PUT /api/config` | Save `threshold`, `limit`, `automatic`, `ceiling` and `disabled` together for live processing |
+| `GET /api/attacks` | Attacks grouped by address, with the latest 200 records. Filters: `minutes`, `ip`, `site`, `signal` |
+| `GET /api/modules`, `PUT /api/modules` | List the attack modules, or set modes with `{"modes": {"sqli": "strict"}}` |
+| `PUT /api/limits` | Save the `access`, `attack` and `error` limits |
+| `GET /api/sites` | Websites and custom rules with today's counts |
+| `POST /api/sites`, `PUT` or `DELETE /api/sites/{name}` | Manage websites |
+| `POST /api/rules`, `PUT` or `DELETE /api/rules/{id}`, `POST /api/rules/{id}/up` | Manage custom rules and their order |
 
-`mode` accepts `demo` or `live`. The overview defaults to `demo`, 15 minutes and all sites. To inspect the sample application records, run the following after the collector example.
+`mode` accepts `demo` or `live`. The overview defaults to `demo`, 15 minutes and all sites. `minutes` is 5, 15, 60, 1440 or 10080. To inspect the sample application records, run the following after the collector example.
 
 ```sh
 curl -fsS 'http://127.0.0.1:8765/api/overview?mode=live&minutes=15&site=portal.example'
@@ -174,11 +213,11 @@ Each `series` row contains the interval start in Unix seconds followed by the co
 
 | Symptom | What to check |
 | --- | --- |
-| The launcher reports a busy port | Check the [four local listeners](../README.md#how-requests-flow). Stop an earlier lab with `Ctrl+C` before restarting |
+| The launcher reports a busy port | Check the [four local listeners](../README.en.md#how-requests-flow). Stop an earlier lab with `Ctrl+C` before restarting |
 | Installation stops at the gateway checksum | Review the pinned revision and expected digest in [prepare.py](../gateway/prepare.py). Move a partial `.runtime/baloo.zip` aside and retry. Investigate any persistent mismatch before continuing |
 | curl reports a certificate or host error | Use `https://localhost:18443/` with `--cacert .runtime/edge/server.crt` from the same checkout. The development certificate is valid for 90 days. To rotate it, stop the lab, move the old key and certificate to private storage and run setup again |
 | Health is ready but live events are absent | Select **Thực tế**, clear site filters, confirm the time range and send the HTTPS request through the gateway. Check `.runtime/api.log`, `.runtime/edge.log` and `.runtime/origin.log` |
 | Agent returns 403 or 422 | Check the API and collector token match for 403. For 422 check field limits and timestamps. A batch larger than 1,000 returns 413 |
 | The overview shows `dropped: true` | The gateway's 4,096-entry queue filled at least once. Treat recorded counts as incomplete. The `.runtime/edge/overflow` marker persists until an operator clears it after review |
 
-The gateway emits IP addresses, method, host, escaped path, decision, attack tag and timestamp. Query strings are omitted from its event stream. Paths and other service logs can still contain identifying data. Restrict access to the runtime directory and define retention, rotation and backup procedures before using real logs.
+The gateway emits IP addresses, method, host, escaped path, decision, attack tag, country, response status and timestamp. Query strings are omitted from its event stream. Paths and other service logs can still contain identifying data. Restrict access to the runtime directory and define retention, rotation and backup procedures before using real logs.

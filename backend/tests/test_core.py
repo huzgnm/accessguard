@@ -544,3 +544,97 @@ def test_built_in_rules_can_be_switched_off(client):
     assert ("ip", "192.0.2.90") not in policies(client)
     body["disabled"] = ["unknown"]
     assert client.put("/api/config", headers=ui, json=body).status_code == 422
+
+
+def edge(name="sites.json"):
+    return json.loads((EDGE / name).read_text())
+
+
+def test_attack_modules_reach_the_gateway(client):
+    catalog = client.get("/api/modules").json()
+    assert len(catalog) == 17 and all(m["name"] and m["hint"] for m in catalog)
+    body = {"modes": {"sqli": "strict", "xss": "off", "cmdi": "audit"}}
+    assert client.put("/api/modules", headers=ui, json=body).is_success
+    saved = edge()["modules"]
+    assert [saved[k] for k in ("sqli", "xss", "cmdi", "php")] == ["strict", "off", "audit", "balance"]  # fmt: skip
+    for bad in ({"other": "off"}, {"sqli": "maybe"}, {}):
+        assert client.put("/api/modules", headers=ui, json={"modes": bad}).status_code == 422
+    log = [a["detail"] for a in client.get("/api/overview?mode=live").json()["audit"]]
+    assert "SQL Injection · Nghiêm ngặt" in log and len(log) == 3
+
+
+def test_a_module_that_only_records_never_blocks(client):
+    config(client)
+    body = {"modes": {"sqli": "audit"}}
+    assert client.put("/api/modules", headers=ui, json=body).is_success
+    seen = dict(source="proxy", path="/s", signal="sqli")
+    send(client, *[dict(seen, ip="192.0.2.80")] * 5)
+    assert not policies(client)
+    item = client.get("/api/overview?mode=live").json()["items"][0]
+    assert (item["signal"], item["reason"]) == ("sqli", "Ghi nhận SQL Injection")
+    assert client.put("/api/modules", headers=ui, json={"modes": {"sqli": "balance"}}).is_success
+    send(client, *[dict(seen, ip="192.0.2.81", decision="block", status=403)] * 2)
+    assert ("ip", "192.0.2.81") in policies(client)
+    assert client.post("/api/agent/events", headers=agent, json=[dict(seen, ip="192.0.2.82", signal="x")]).status_code == 422  # fmt: skip
+
+
+def test_rate_limits(client):
+    m.upkeep()
+    limits = edge()["limits"]
+    assert limits["access"]["action"] == "challenge"
+    limits["error"]["minutes"] = 7
+    assert client.put("/api/limits", headers=ui, json=limits).is_success
+    assert edge()["limits"]["error"]["minutes"] == 7
+    assert client.put("/api/limits", headers=ui, json={**limits, "error": {**limits["error"], "action": "challenge"}}).status_code == 422  # fmt: skip
+    # Automatic blocking by the login rules stays off, a rate limit has its own switch.
+    hit = dict(source="proxy", ip="192.0.2.83", status=404, limit="error")
+    send(client, hit, hit)
+    p = policies(client)["ip", "192.0.2.83"]
+    assert p["actor"] == "Giới hạn tần suất" and p["until"] - p["created"] == 420
+    assert "192.0.2.83" in edge("policy.json")["blocked"]
+    send(client, dict(hit, ip="192.0.2.84", limit="access"))
+    assert ("ip", "192.0.2.84") not in policies(client)
+    trust = dict(kind="trust", target="192.0.2.85", reason="Văn phòng")
+    assert client.post("/api/policies/live", headers=ui, json=trust).is_success
+    send(client, dict(hit, ip="192.0.2.85"))
+    assert ("ip", "192.0.2.85") not in policies(client)
+    assert "192.0.2.85" in edge("policy.json")["trusted"]
+
+
+def test_statistics(client):
+    site(client)
+    one = dict(source="proxy", site="shop.example.com")
+    send(
+        client,
+        *[dict(one, ip="192.0.2.86", country="VN")] * 3,
+        dict(one, ip="192.0.2.86", country="VN", status=404),
+        dict(one, ip="192.0.2.86", country="VN", status=502),
+        *[dict(one, ip="192.0.2.87", country="US", path="/a", signal="xss", decision="block", status=403)] * 2,
+        dict(one, ip="192.0.2.88", decision="challenge"),
+    )  # fmt: skip
+    for minutes in (5, 1440, 10080):
+        d = client.get(f"/api/overview?mode=live&minutes={minutes}").json()
+        assert d["totals"] == dict(requests=8, blocked=2, challenged=1, visitors=3, attackers=1, errors4=1, errors5=1)  # fmt: skip
+        assert sum(sum(p[1:]) for p in d["series"]) == 8
+    assert sum(d["pulse"]) == 8 and d["origins"] == {"VN": 5, "US": 2}
+    assert d["kinds"] == {"xss": 2} and d["targets"] == [["shop.example.com", "/a", 2]]
+    assert d["attackers"] == [["192.0.2.87", "US", 2]]
+    assert client.get("/api/sites").json()["sites"][0]["today"] == [8, 2]
+    found = client.get("/api/attacks").json()
+    assert [(g["ip"], g["count"], g["blocked"]) for g in found["groups"]] == [("192.0.2.87", 2, 2)]
+    assert found["groups"][0]["reasons"] == ["Chặn Cross-site Scripting (XSS)"]
+    assert len(found["logs"]) == 2
+    assert not client.get("/api/attacks?signal=sqli").json()["logs"]
+    assert not client.get("/api/attacks?ip=192.0.2.8%25").json()["logs"]
+    demo = client.get("/api/overview?minutes=1440").json()
+    assert demo["totals"]["requests"] == sum(sum(p[1:]) for p in demo["series"])
+
+
+def test_country_rules(client):
+    def add(value, op="is"):
+        when = [dict(field="country", op=op, value=value)]
+        return client.post("/api/rules", headers=ui, json=dict(name="Quốc gia", action="allow", when=when))  # fmt: skip
+
+    assert add("vn, ru").is_success
+    assert edge()["rules"][0]["when"][0]["value"] == "VN, RU"
+    assert add("Việt Nam").status_code == add("VN", "has").status_code == 422

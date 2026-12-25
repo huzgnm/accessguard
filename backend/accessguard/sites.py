@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, insert, select, update
 from .db import engine, filters, sites
 from .schema import now
+from .stats import today
 
 router = APIRouter()
 STATUS = Path(os.getenv("KEM_SITE_STATUS", "/run/accessguard/sites.json"))
@@ -53,6 +54,7 @@ class Site(BaseModel):
     backend: str = Field(min_length=4, max_length=60)
     protect: bool = True
     challenge: bool = False
+    flood: bool = True
 
     @field_validator("name")
     @classmethod
@@ -94,7 +96,7 @@ class Site(BaseModel):
 
 
 class Condition(BaseModel):
-    field: Literal["ip", "path", "query", "agent", "referer", "method"]
+    field: Literal["ip", "country", "path", "query", "agent", "referer", "method"]
     op: Literal["is", "not", "has", "starts", "regex"]
     value: str = Field(min_length=1, max_length=500)
 
@@ -103,8 +105,8 @@ class Condition(BaseModel):
         self.value = self.value.strip()
         if not self.value or "\x00" in self.value:
             raise ValueError("Giá trị trống")
-        if self.field in ("ip", "method") and self.op not in ("is", "not"):
-            raise ValueError("IP và phương thức chỉ dùng bằng hoặc khác")
+        if self.field in ("ip", "method", "country") and self.op not in ("is", "not"):
+            raise ValueError("IP, quốc gia và phương thức chỉ dùng bằng hoặc khác")
         if self.field == "ip":
             try:
                 found = [
@@ -113,6 +115,11 @@ class Condition(BaseModel):
                 ]
             except ValueError:
                 raise ValueError("IP không hợp lệ. Ví dụ 203.0.113.5, 198.51.100.0/24")
+            self.value = ", ".join(found)
+        elif self.field == "country":
+            found = [v.strip().upper() for v in self.value.split(",")]
+            if not all(re.fullmatch("[A-Z]{2}", v) for v in found):
+                raise ValueError("Dùng mã quốc gia 2 chữ. Ví dụ VN, US")
             self.value = ", ".join(found)
         elif self.field == "method":
             found = [v.strip().upper() for v in self.value.split(",")]
@@ -156,8 +163,8 @@ def ordered(c):
     return [{**r, "when": json.loads(r["when"])} for r in found.mappings()]
 
 
-def snapshot(c, ceiling):
-    keep = ("name", "scheme", "backend", "protect", "challenge")
+def snapshot(c, config):
+    keep = ("name", "scheme", "backend", "protect", "challenge", "flood")
     return {
         "sites": [{k: s[k] for k in keep} for s in listed(c)],
         "rules": [
@@ -165,7 +172,7 @@ def snapshot(c, ceiling):
             for r in ordered(c)
             if r["enabled"]
         ],
-        "ceiling": ceiling,
+        **{k: config[k] for k in ("ceiling", "modules", "limits")},
     }
 
 
@@ -180,12 +187,18 @@ def status():
 def overview(c):
     report = status()
     found = report.get("sites", {})
+    counts, hits = today(c)
     return {
         "address": report.get("address", ""),
         "sites": [
-            {**s, "state": found.get(s["name"], {"code": "waiting"})} for s in listed(c)
+            {
+                **s,
+                "state": found.get(s["name"], {"code": "waiting"}),
+                "today": counts.get(s["name"], [0, 0]),
+            }
+            for s in listed(c)
         ],
-        "rules": ordered(c),
+        "rules": [{**r, "hits": hits.get(r["name"], 0)} for r in ordered(c)],
     }
 
 
@@ -224,6 +237,7 @@ def edit(name: str, s: Site, request: Request):
             c, "live",
             f"Sửa website {name} · {s.scheme}://{s.backend}"
             f" · chặn mẫu tấn công {'bật' if s.protect else 'tắt'}"
+            f" · giới hạn tần suất {'bật' if s.flood else 'tắt'}"
             f" · xác minh trình duyệt {'bật' if s.challenge else 'tắt'}",
             request.state.user,
         )  # fmt: skip

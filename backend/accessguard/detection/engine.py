@@ -305,7 +305,9 @@ class Engine:
         if (e.signal == "probe" and c.probes.distinct >= 3) or (
             e.status == 404 and c.missing.distinct >= room * 15
         ):
-            ban("scan", 86, f"Dò quét đường dẫn: {c.missing.distinct} lỗi 404")
+            found = c.missing.distinct >= room * 15
+            what = f"{c.missing.distinct} lỗi 404" if found else f"{c.probes.distinct} tệp nhạy cảm"
+            ban("scan", 86, "Dò quét đường dẫn: " + what)
         if busy(c.minute) > room * self.limit:
             ban("rate", 84, f"Vượt giới hạn tần suất: {busy(c.minute)} yêu cầu/phút")
         if e.path.startswith("/admin") and not resident:

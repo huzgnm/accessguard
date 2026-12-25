@@ -30,6 +30,8 @@ jobs:
         run: sh scripts/setup.sh
       - name: Test API, parsers and policy handling
         run: backend/.venv/bin/python -m pytest -q backend/tests
+      - name: Test attack modules and rate limits
+        run: scripts/test-gateway.sh
       - name: Check HTTPS forwarding and live events
         run: sh scripts/check-lab.sh
       - name: Build source archive

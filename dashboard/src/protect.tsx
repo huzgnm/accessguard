@@ -1,20 +1,16 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import {
-  ArrowUp,
-  Globe2,
-  ListFilter,
-  Pencil,
-  Plus,
-  Trash2,
-  X,
-} from "lucide-react";
-type Site = {
+import { useState, type FormEvent } from "react";
+import { ArrowUp, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
+import { Confirm, Dialog, Empty, Switch, useApi, type Common } from "./ui";
+import { number, short } from "./visuals";
+export type Site = {
   name: string;
   scheme: string;
   backend: string;
   protect: boolean;
   challenge: boolean;
+  flood: boolean;
   state: { code: string };
+  today: [number, number];
 };
 type Condition = { field: string; op: string; value: string };
 type Rule = {
@@ -24,21 +20,9 @@ type Rule = {
   action: string;
   when: Condition[];
   enabled: boolean;
+  hits: number;
 };
 type Saved = { address: string; sites: Site[]; rules: Rule[] };
-export type Change = (
-  path: string,
-  method: string,
-  body?: unknown,
-) => Promise<boolean>;
-type Props = {
-  change: Change;
-  viewer: boolean;
-  busy: boolean;
-  reload: number;
-  counts: Record<string, number>;
-  open: (site: string) => void;
-};
 const states: Record<string, [string, string]> = {
   https: ["good", "Đang chạy HTTPS"],
   http: ["warn", "Đang chạy HTTP, chờ chứng chỉ"],
@@ -55,6 +39,7 @@ const actions: Record<string, string> = {
 };
 const fields: Record<string, string> = {
   ip: "Địa chỉ IP",
+  country: "Quốc gia",
   path: "Đường dẫn",
   query: "Tham số URL",
   agent: "User-Agent",
@@ -70,6 +55,7 @@ const ops: Record<string, string> = {
 };
 const hints: Record<string, string> = {
   ip: "203.0.113.5, 198.51.100.0/24",
+  country: "VN, SG",
   path: "/admin",
   query: "debug=1",
   agent: "curl",
@@ -77,86 +63,17 @@ const hints: Record<string, string> = {
   method: "GET, POST",
 };
 const allowed = (field: string) =>
-  ["ip", "method"].includes(field) ? ["is", "not"] : Object.keys(ops);
+  ["ip", "country", "method"].includes(field)
+    ? ["is", "not"]
+    : Object.keys(ops);
 
-function useSaved(reload: number) {
-  const [data, set] = useState<Saved | null>(null);
-  useEffect(() => {
-    let alive = true,
-      timer = 0;
-    async function get() {
-      try {
-        const r = await fetch("/api/sites");
-        if (r.ok && alive) set(await r.json());
-      } catch {
-        // The main view already reports a lost connection.
-      }
-      if (alive) timer = window.setTimeout(get, 5000);
-    }
-    get();
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [reload]);
-  return data;
-}
-function Dialog({
-  title,
-  close,
-  children,
-}: {
-  title: string;
-  close: () => void;
-  children: ReactNode;
-}) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  });
-  return (
-    <div className="modal">
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="panel body wide"
-      >
-        <div className="row">
-          <h2>{title}</h2>
-          <button title="Đóng" onClick={close}>
-            <X />
-          </button>
-        </div>
-        {children}
-      </section>
-    </div>
-  );
-}
-function Confirm({
-  text,
-  busy,
-  close,
-  run,
-}: {
-  text: string;
-  busy: boolean;
-  close: () => void;
-  run: () => void;
-}) {
-  return (
-    <Dialog title="Xác nhận xóa" close={close}>
-      <p>{text}</p>
-      <button className="primary" disabled={busy} onClick={run}>
-        <Trash2 /> Xóa
-      </button>
-    </Dialog>
-  );
-}
-
-export function Websites(p: Props) {
-  const data = useSaved(p.reload);
+const guards: ["flood" | "challenge" | "protect", string][] = [
+  ["flood", "HTTP Flood"],
+  ["challenge", "Xác minh bot"],
+  ["protect", "Chống tấn công"],
+];
+export function Websites(p: Common & { open: (site: string) => void }) {
+  const data = useApi<Saved>("sites", p.reload);
   const [form, edit] = useState<Partial<Site> | null>(null);
   const [gone, drop] = useState<Site | null>(null);
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -169,6 +86,7 @@ export function Websites(p: Props) {
       backend: f.get("backend"),
       protect: f.has("protect"),
       challenge: f.has("challenge"),
+      flood: f.has("flood"),
     };
     if (
       await p.change(
@@ -180,9 +98,13 @@ export function Websites(p: Props) {
       edit(null);
   }
   return (
-    <section className="panel body">
-      <div className="row">
-        <h2>Website được bảo vệ</h2>
+    <>
+      <div className="lead">
+        <p>
+          Trỏ bản ghi A của tên miền về{" "}
+          <b>{data?.address || "máy chủ firewall"}</b>. Chứng chỉ HTTPS được cấp
+          tự động sau khi DNS trỏ đúng.
+        </p>
         <button
           className="primary"
           disabled={p.viewer}
@@ -192,51 +114,81 @@ export function Websites(p: Props) {
           Thêm website
         </button>
       </div>
-      <p>
-        Trỏ bản ghi A của tên miền về{" "}
-        <b>{data?.address || "máy chủ firewall"}</b>. Firewall lọc truy cập rồi
-        chuyển tới IP:port của backend. Chứng chỉ HTTPS được cấp tự động sau khi
-        DNS đã trỏ đúng.
-      </p>
-      {data?.sites.map((s) => {
-        const [tone, label] = states[s.state.code] || states.waiting;
-        return (
-          <div className="record" key={s.name}>
-            <Globe2 />
-            <div>
-              <b>{s.name}</b>
-              <small>
-                {s.scheme}://{s.backend} · {s.protect ? "Chặn" : "Chỉ ghi nhận"}{" "}
-                mẫu tấn công
-                {s.challenge && " · Xác minh trình duyệt"}
-              </small>
-              <small className={"state " + tone}>{label}</small>
-            </div>
-            <div className="spacer" />
-            <button className="box" onClick={() => p.open(s.name)}>
-              {(p.counts[s.name] || 0).toLocaleString("vi-VN")} sự kiện
-            </button>
-            <button
-              className="box"
-              title={"Sửa " + s.name}
-              disabled={p.viewer}
-              onClick={() => edit(s)}
-            >
-              <Pencil />
-            </button>
-            <button
-              className="box"
-              title={"Xóa " + s.name}
-              disabled={p.viewer}
-              onClick={() => drop(s)}
-            >
-              <Trash2 />
-            </button>
-          </div>
-        );
-      })}
+      <div className="sites">
+        {data?.sites.map((s) => {
+          const [tone, label] = states[s.state.code] || states.waiting;
+          return (
+            <section className="panel site" key={s.name}>
+              <div className="site-head">
+                <span className={"shield" + (s.protect ? "" : " off")}>
+                  <ShieldCheck />
+                </span>
+                <div>
+                  <h2>{s.name}</h2>
+                  <small className={"state " + tone}>{label}</small>
+                </div>
+                <div className="spacer" />
+                <button
+                  className="box"
+                  title={"Sửa " + s.name}
+                  disabled={p.viewer}
+                  onClick={() => edit(s)}
+                >
+                  <Pencil />
+                </button>
+                <button
+                  className="box"
+                  title={"Xóa " + s.name}
+                  disabled={p.viewer}
+                  onClick={() => drop(s)}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+              <div className="site-info">
+                <div>
+                  <small>Backend</small>
+                  <code>
+                    {s.scheme}://{s.backend}
+                  </code>
+                </div>
+                <button title="Xem thống kê" onClick={() => p.open(s.name)}>
+                  <small>Yêu cầu hôm nay</small>
+                  <b title={number(s.today[0])}>{short(s.today[0])}</b>
+                </button>
+                <button title="Xem thống kê" onClick={() => p.open(s.name)}>
+                  <small>Chặn hôm nay</small>
+                  <b className="red" title={number(s.today[1])}>
+                    {short(s.today[1])}
+                  </b>
+                </button>
+              </div>
+              <div className="site-switches">
+                {guards.map(([key, name]) => (
+                  <div key={key} className={s[key] ? "" : "off"}>
+                    <span>{name}</span>
+                    <Switch
+                      on={s[key]}
+                      label={`${name} cho ${s.name}`}
+                      disabled={p.viewer || p.busy}
+                      flip={() =>
+                        p.change("sites/" + encodeURIComponent(s.name), "PUT", {
+                          ...s,
+                          [key]: !s[key],
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        })}
+      </div>
       {data && !data.sites.length && (
-        <p>Chưa có website nào. Bấm Thêm website để bắt đầu.</p>
+        <section className="panel">
+          <Empty text="Chưa có website nào. Bấm Thêm website để bắt đầu." />
+        </section>
       )}
       {form && (
         <Dialog
@@ -278,8 +230,8 @@ export function Websites(p: Props) {
               </label>
             </div>
             <p>
-              Backend HTTPS cần chứng chỉ hợp lệ cho đúng tên miền này. Nên
-              chặn truy cập thẳng vào backend, chỉ nhận từ IP của firewall.
+              Backend HTTPS cần chứng chỉ hợp lệ cho đúng tên miền này. Nên chặn
+              truy cập thẳng vào backend, chỉ nhận từ IP của firewall.
             </p>
             <label className="check">
               <input
@@ -287,7 +239,15 @@ export function Websites(p: Props) {
                 name="protect"
                 defaultChecked={form.protect ?? true}
               />{" "}
-              Chặn ngay SQL Injection, XSS và path traversal trong URL
+              Chống tấn công (bỏ chọn thì chỉ ghi nhận)
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                name="flood"
+                defaultChecked={form.flood ?? true}
+              />{" "}
+              Chống HTTP Flood theo giới hạn tần suất
             </label>
             <label className="check">
               <input
@@ -310,22 +270,19 @@ export function Websites(p: Props) {
           close={() => drop(null)}
           run={async () => {
             if (
-              await p.change(
-                "sites/" + encodeURIComponent(gone.name),
-                "DELETE",
-              )
+              await p.change("sites/" + encodeURIComponent(gone.name), "DELETE")
             )
               drop(null);
           }}
         />
       )}
-    </section>
+    </>
   );
 }
 
 const blank: Condition = { field: "path", op: "starts", value: "" };
-export function Rules(p: Omit<Props, "counts" | "open">) {
-  const data = useSaved(p.reload);
+export function Rules(p: Common) {
+  const data = useApi<Saved>("sites", p.reload);
   const [form, edit] = useState<Partial<Rule> | null>(null);
   const [when, setWhen] = useState<Condition[]>([]);
   const [gone, drop] = useState<Rule | null>(null);
@@ -362,9 +319,10 @@ export function Rules(p: Omit<Props, "counts" | "open">) {
       edit(null);
   }
   return (
-    <section className="panel body">
-      <div className="row">
+    <section className="panel">
+      <div className="bar">
         <h2>Luật tùy chỉnh</h2>
+        <div className="spacer" />
         <button
           className="primary"
           disabled={p.viewer}
@@ -374,74 +332,90 @@ export function Rules(p: Omit<Props, "counts" | "open">) {
           Thêm luật
         </button>
       </div>
-      <p>
-        Gateway xét từ trên xuống và dùng luật khớp đầu tiên. IP đang bị chặn ở
-        mục Chính sách luôn bị chặn trước. Luật cho qua bỏ qua bước chặn mẫu tấn
-        công và xác minh trình duyệt.
+      <p className="hint">
+        Xét từ trên xuống, dùng luật khớp đầu tiên. Luật cho qua bỏ qua cả nhận
+        diện tấn công, giới hạn tần suất và xác minh trình duyệt. IP bị chặn ở
+        mục IP và tài khoản luôn bị chặn trước.
       </p>
-      {data?.rules.map((r, i) => (
-        <div className={"record" + (r.enabled ? "" : " muted")} key={r.id}>
-          <ListFilter />
-          <div>
-            <b>
-              {i + 1}. {r.name}
-            </b>
-            <small>
-              {r.when
-                .map((c) => `${fields[c.field]} ${ops[c.op]} ${c.value}`)
-                .join(" và ")}
-            </small>
-            <small
-              className={
-                "state " +
-                (r.action === "block"
-                  ? "bad"
-                  : r.action === "allow"
-                    ? "good"
-                    : "warn")
-              }
-            >
-              {actions[r.action]} · {r.site || "Tất cả website"}
-              {!r.enabled && " · Đang tắt"}
-            </small>
-          </div>
-          <div className="spacer" />
-          <button
-            className="box"
-            title={"Ưu tiên " + r.name}
-            disabled={p.viewer || p.busy || !i}
-            onClick={() => p.change(`rules/${r.id}/up`, "POST")}
-          >
-            <ArrowUp />
-          </button>
-          <button
-            className="box"
-            disabled={p.viewer || p.busy}
-            onClick={() =>
-              p.change("rules/" + r.id, "PUT", { ...r, enabled: !r.enabled })
-            }
-          >
-            {r.enabled ? "Tắt" : "Bật"}
-          </button>
-          <button
-            className="box"
-            title={"Sửa " + r.name}
-            disabled={p.viewer}
-            onClick={() => start(r)}
-          >
-            <Pencil />
-          </button>
-          <button
-            className="box"
-            title={"Xóa " + r.name}
-            disabled={p.viewer}
-            onClick={() => drop(r)}
-          >
-            <Trash2 />
-          </button>
-        </div>
-      ))}
-      {data && !data.rules.length && <p>Chưa có luật nào.</p>}
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Bật</th>
+              <th>Tên luật</th>
+              <th>Hành động</th>
+              <th>Điều kiện</th>
+              <th>Website</th>
+              <th>Hôm nay</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {data?.rules.map((r, i) => (
+              <tr key={r.id} className={r.enabled ? "" : "muted"}>
+                <td>
+                  <Switch
+                    on={r.enabled}
+                    label={"Bật luật " + r.name}
+                    disabled={p.viewer || p.busy}
+                    flip={() =>
+                      p.change("rules/" + r.id, "PUT", {
+                        ...r,
+                        enabled: !r.enabled,
+                      })
+                    }
+                  />
+                </td>
+                <td>
+                  <b>{r.name}</b>
+                </td>
+                <td>
+                  <span
+                    className={
+                      "tag " + (r.action === "captcha" ? "challenge" : r.action)
+                    }
+                  >
+                    {actions[r.action]}
+                  </span>
+                </td>
+                <td className="wrap">
+                  {r.when
+                    .map((c) => `${fields[c.field]} ${ops[c.op]} ${c.value}`)
+                    .join(" và ")}
+                </td>
+                <td>{r.site || "Tất cả"}</td>
+                <td>{number(r.hits)}</td>
+                <td>
+                  <div className="group">
+                    <button
+                      title={"Ưu tiên " + r.name}
+                      disabled={p.viewer || p.busy || !i}
+                      onClick={() => p.change(`rules/${r.id}/up`, "POST")}
+                    >
+                      <ArrowUp />
+                    </button>
+                    <button
+                      title={"Sửa " + r.name}
+                      disabled={p.viewer}
+                      onClick={() => start(r)}
+                    >
+                      <Pencil />
+                    </button>
+                    <button
+                      title={"Xóa " + r.name}
+                      disabled={p.viewer}
+                      onClick={() => drop(r)}
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {data && !data.rules.length && <Empty text="Chưa có luật nào" />}
       {form && (
         <Dialog
           title={form.id ? "Sửa luật" : "Thêm luật"}

@@ -1,131 +1,102 @@
 # AccessGuard
 
-[Tiếng Việt](README.vi.md) · [Configuration and API](docs/reference.md) · [Evaluation (Vietnamese)](docs/evaluation.md) · [Private staging](docs/staging.md) · [Contributing](CONTRIBUTING.md)
+[English](README.en.md) · [Cấu hình và API](docs/reference.md) · [Kết quả đánh giá](docs/evaluation.md) · [Triển khai trên máy chủ](docs/staging.md) · [Đóng góp](CONTRIBUTING.md)
 
-AccessGuard is a Layer 7 reverse proxy and access monitoring lab. It pairs the HTTP challenge and rate limiting features of [balooProxy](https://github.com/41Baloo/balooProxy) with a dashboard that shows what the proxy forwarded, what the application accepted, and which policy was in effect.
+AccessGuard là tường lửa ứng dụng web (WAF) kèm hệ thống phát hiện truy cập bất thường cho doanh nghiệp. Gateway đứng trước website, chặn yêu cầu tấn công rồi mới chuyển tiếp tới máy chủ ứng dụng. Bộ phân tích đọc thêm nhật ký nginx, SSH và ứng dụng để tìm hành vi dò mật khẩu, chiếm tài khoản.
 
-For example, a sign-in can appear twice in the event log. An `allow` from the proxy means the request reached the forwarding step. A subsequent `401` from the application means authentication failed. AccessGuard keeps both records so you can investigate the request and change the relevant policy.
+Đây là đồ án tốt nghiệp ngành Công nghệ thông tin, Trường Đại học Đại Nam.
 
-The project is intended for local evaluation and private staging. The supplied gateway serves `localhost` only. Detection and false positive rates are [measured on simulated logs](docs/evaluation.md). DDoS mitigation capacity has yet to be measured.
+![Trang thống kê của AccessGuard với dữ liệu mô phỏng](docs/images/overview.png)
 
-## Quick start
+## Tính năng
 
-Use a Linux or macOS machine with Git, Python 3.13 with `venv`, Node.js 22 or newer, npm, Go, curl and OpenSSL. The first build downloads dependencies and a pinned source archive. Run the lab as a regular user.
+- **Nhận diện 17 loại tấn công:** SQL Injection, XSS, chèn lệnh, vượt thư mục, Log4Shell, XXE, SSRF, tải tệp nguy hiểm, công cụ quét và nhiều loại khác. Mỗi loại chọn được Tắt, Chỉ ghi nhận, Cân bằng hoặc Nghiêm ngặt.
+- **Chống HTTP Flood:** giới hạn theo số yêu cầu, số lần tấn công và số lỗi 403, 404 của từng IP.
+- **Chống bot:** xác minh trình duyệt bằng JavaScript hoặc captcha.
+- **Luật tùy chỉnh:** cho qua, chặn hoặc xác minh theo IP, quốc gia, đường dẫn, tham số, User-Agent, trang giới thiệu và phương thức.
+- **Phát hiện hành vi đăng nhập bất thường:** 10 luật cửa sổ trượt kết hợp Isolation Forest.
+- **Quản lý nhiều website:** thêm tên miền và IP:port của backend, chứng chỉ HTTPS được cấp tự động.
+- **Thống kê thời gian thực:** lưu lượng, vị trí truy cập trên bản đồ 3D, IP tấn công, nhật ký kiểm toán, cảnh báo Telegram và email.
+
+| Bật, tắt từng loại tấn công | Luật tùy chỉnh và danh sách IP |
+| --- | --- |
+| ![Chọn chế độ cho từng loại tấn công](docs/images/modules.png) | ![Luật tùy chỉnh và danh sách IP](docs/images/rules.png) |
+
+## Kiến trúc
+
+```mermaid
+flowchart LR
+    K[Khách truy cập] --> N[nginx<br>HTTPS] --> G[Gateway Go]
+    G -->|hợp lệ| W[Website của doanh nghiệp]
+    G -->|bị chặn| X[403]
+    G -->|sự kiện| A[API FastAPI]
+    L[Nhật ký nginx, SSH, ứng dụng] -->|agent| A
+    A -->|luật, danh sách chặn| G
+    A <--> D[(PostgreSQL)]
+    Q[Bảng quản trị React] <--> A
+```
+
+Gateway xét mỗi yêu cầu theo thứ tự: IP đang bị chặn, luật tùy chỉnh, mẫu tấn công, giới hạn tần suất, xác minh trình duyệt. Thay đổi trên bảng quản trị có hiệu lực sau khoảng một giây, không cần khởi động lại.
+
+| Thành phần | Công nghệ |
+| --- | --- |
+| [Gateway](gateway/) | Go, dựa trên [balooProxy](https://github.com/41Baloo/balooProxy) |
+| [API và bộ phát hiện](backend/accessguard/) | Python, FastAPI, SQLAlchemy, scikit-learn |
+| [Bảng quản trị](dashboard/) | React, TypeScript, Vite |
+| Cơ sở dữ liệu | PostgreSQL 17 trên máy chủ, SQLite khi chạy trên máy cá nhân |
+
+## Kết quả đo
+
+Đo trên nhật ký giả lập của 50 nhân viên với 480 kịch bản tấn công. Kết quả trên hệ thống thật có thể khác.
+
+| | Precision | Recall | F1 | Kịch bản phát hiện |
+| --- | ---: | ---: | ---: | ---: |
+| AccessGuard | 99,94% | 96,22% | 98,04% | 463/480 |
+| Fail2ban 1.1.0 | 87,62% | 5,59% | 10,50% | 176/480 |
+
+Số liệu này đo bộ phân tích nhật ký, chưa bao gồm 17 mẫu tấn công của gateway. Khả năng chịu tải DDoS chưa được đo. Xem [cách đo và kết quả đầy đủ](docs/evaluation.md).
+
+## Chạy thử trên máy
+
+Cần Linux hoặc macOS có Git, Python 3.13 kèm `venv`, Node.js 22 trở lên, Go, curl và OpenSSL.
 
 ```sh
-git clone https://github.com/huzgnm/kemshield.git
-cd kemshield
+git clone https://github.com/huzgnm/accessguard.git
+cd accessguard
 sh scripts/setup.sh
 python3 scripts/lab.py
 ```
 
-Open [the dashboard](http://127.0.0.1:8765/) once the launcher prints its URL. The interface is in Vietnamese. A fresh local installation grants administrator access without a password. **Keep the dashboard on loopback and do not publish or forward its port.**
+Mở [bảng quản trị](http://127.0.0.1:8765/). Bản chạy trên máy cấp sẵn quyền quản trị, không hỏi mật khẩu. **Không mở cổng này ra mạng.** Nhấn `Ctrl+C` để dừng.
 
-In a second terminal, run these commands from the repository root.
+Chế độ **Mô phỏng** hiển thị số liệu mẫu. Để thử chặn tấn công thật:
 
-```sh
-curl -fsS http://127.0.0.1:8765/api/health
-curl -fsSL --cookie '' --cacert .runtime/edge/server.crt https://localhost:18443/
-```
-
-The first command returns `{"ready":true}`. The second follows the gateway's redirects, accepts its cookie and verifies the development certificate. The sample application responds with **Đã đến máy chủ ứng dụng.**
-
-Select **Thực tế** (live), then **Sự kiện** (events). Within a few seconds you should see a `proxy` event for `GET /` on `localhost`. A challenge and a forwarded request can occupy separate rows. Press `Ctrl+C` in the first terminal to stop the API, gateway and sample application. Run `python3 scripts/lab.py` to start them again.
-
-## How requests flow
-
-| Service | Local address | Role |
-| --- | --- | --- |
-| HTTPS gateway | `https://localhost:18443` | Applies IP policies and balooProxy checks, then forwards accepted requests |
-| HTTP listener | `127.0.0.1:18081` | Secondary gateway listener. Use HTTPS for the walkthrough |
-| Sample application | `127.0.0.1:18082` | Returns a page confirming that the request reached the origin |
-| Dashboard and API | `http://127.0.0.1:8765` | Serves the React dashboard, ingests events and manages policies |
-
-The gateway writes decisions to `.runtime/edge/traffic.jsonl`. The FastAPI service imports complete lines, scores each event and stores the results in SQLite. It writes active IP blocks to `.runtime/edge/policy.json`. The gateway reads that file about once per second, so a policy change does not require a restart or an API call on each request.
-
-The [gateway build](gateway/prepare.py) checks the SHA-256 digest of [balooProxy at revision 4d4f128](https://github.com/41Baloo/balooProxy/tree/4d4f12823075ddf92df3432ea39917bbfd2d5354), applies the local changes and compiles the [Go integration](gateway/kem.go). The downloaded tree and binary stay under `.runtime/`.
-
-## Reading the dashboard
-
-| Mode | Data source | Effect of a policy |
-| --- | --- | --- |
-| **Mô phỏng** (simulation) | Generated totals and a separate set of 100 sample rows | Changes matching sample rows only. The totals stay unchanged and no network traffic is generated |
-| **Thực tế** (live) | Gateway decisions and events submitted by agents | Changes enforcement for the local gateway and integrated applications |
-
-The dashboard refreshes roughly every 2.5 seconds. It divides the last 5, 15 or 60 minutes into 60 intervals. Totals count events across the selected window. The event table and risk view use the most recent 100 rows. The browser displays timestamps in its own time zone.
-
-The map counts blocked events that include a country code. A request from the local lab normally has no country attached. Filtering by website changes the view. Policies and rate counters still apply across sites.
-
-## Import an application event
-
-With the lab running, create a one-line test log and send it through the collector. The address below is example data. The collector sends the record to the local API.
+1. Chọn **Thực tế**, mở **Website**, thêm `shop.example.com` với backend `127.0.0.1:18082` (trang mẫu có sẵn).
+2. Gửi một yêu cầu bình thường và một yêu cầu SQL Injection:
 
 ```sh
-printf '%s\n' '{"ip":"192.0.2.20","method":"POST","path":"/login","user":"sample","status":200,"decision":"allow","country":"VN"}' > .runtime/example.jsonl
-export KEM_AGENT_TOKEN="$(cat .runtime/agent.key)"
-backend/.venv/bin/python agent/collect.py app .runtime/example.jsonl --site portal.example --checkpoint .runtime/example.offset
+curl -H 'Host: shop.example.com' -H 'X-Real-IP: 192.0.2.10' http://127.0.0.1:18080/
+curl -H 'Host: shop.example.com' -H 'X-Real-IP: 192.0.2.10' "http://127.0.0.1:18080/?id=1'%20OR%20'1'='1"
 ```
 
-The first import prints `{'received': 1}`. In **Thực tế**, select `portal.example` and look for `POST /login`. Rerunning just the collector command skips the line already acknowledged by the API.
+Lệnh đầu nhận trang mẫu. Lệnh sau nhận mã 403 và xuất hiện trong **Tấn công** sau vài giây.
 
-The collector also understands Nginx access logs and selected sshd authentication messages. Use `--follow` to keep reading and a separate checkpoint per input file. See the [event schema and agent API](docs/reference.md#event-ingestion) before importing logs.
-
-## Access policies
-
-Under **Chính sách** (policies), select **Thêm chính sách** (add policy), choose a target, enter a reason and set a lifetime of 1 to 1,440 minutes. The default is 15 minutes. **Nhật ký kiểm toán** records additions, removals and expiry.
-
-| Policy | Behavior in live mode |
-| --- | --- |
-| `ip` | The gateway returns HTTP 403 for the address. The application decision API also denies it |
-| `account` | An application checking the decision API can deny a new sign-in for that username. Existing sessions continue |
-| `trust` | The decision API allows the IP even when an account lock matches. Automatic IP blocking skips the address. balooProxy still runs its own checks |
-
-Automatic blocking starts **off**. Review the [rule details](docs/reference.md#rules-and-scoring) before enabling it under **Cài đặt** (settings). The rules cover password guessing, password spraying, distributed attacks, credential stuffing, path scanning, SQL injection, XSS, path traversal, request rate and probing of admin pages. Blocks start at 15 minutes and double for repeat offenders within seven days, up to 24 hours.
-
-An automatic account lock refuses sign-ins from unfamiliar addresses only. The owner still gets in from any address with a successful sign-in at least 12 hours old, so failing on purpose does not lock somebody else out. A lock set by an operator applies everywhere. The `viewer` role may lift blocks but cannot add policies or change rules.
-
-An Isolation Forest learns from 8,000 normal activity windows. Its score is not a probability of attack and never blocks alone. It leads to a block only together with an unfamiliar address and at least one more sign on the same account: a new country or three wrong guesses just before.
-
-## Configuration and operations
-
-For a local run, the launcher creates the agent key and uses SQLite in `.runtime/kem.db`. The build generates the gateway configuration and a self-signed development certificate. Rebuilding keeps an existing configuration and certificate.
-
-- [Configuration and API](docs/reference.md) covers environment variables, PostgreSQL, alert delivery, event fields, endpoints and troubleshooting.
-- [Private staging](docs/staging.md) describes the two-host layout, operator roles, service files and prerequisites for the sample employee portal.
-- [Contributing](CONTRIBUTING.md) covers the source tree, development workflow and verification steps.
-
-The gateway can drop telemetry when its queue fills. Database events are deleted after 30 days (`KEM_RETENTION_DAYS`) and the gateway rotates its event file at 64 MB. Plan storage and access to IP addresses, usernames and paths before collecting real data. On Linux, [agent/enforce.py](agent/enforce.py) can mirror the blocklist into nftables. The project does not lock operating system accounts or provide upstream network capacity protection.
-
-## Demonstration with a simulated company
-
-`evaluation/live.py` writes the logs of 50 employees and several attacks in real time. It only writes files and sends no network traffic. With the lab running and automatic blocking enabled, open four terminals and set `KEM_AGENT_TOKEN` in each as above.
+## Kiểm thử
 
 ```sh
-backend/.venv/bin/python agent/collect.py nginx .runtime/live/access.log --follow
-backend/.venv/bin/python agent/collect.py ssh .runtime/live/auth.log --follow
-backend/.venv/bin/python agent/collect.py app .runtime/live/portal.jsonl --follow
-backend/.venv/bin/python evaluation/live.py .runtime/live --minutes 6
+backend/.venv/bin/python -m pytest -q backend/tests   # API, bộ phát hiện
+scripts/test-gateway.sh                               # nhận diện tấn công của gateway
+npm --prefix dashboard run build                      # kiểm tra kiểu và biên dịch giao diện
+(cd dashboard && node smoke.mjs)                      # bật tắt từng công tắc bằng Chrome, cần lab đang chạy
 ```
 
-[compose.yaml](compose.yaml) runs the same scenario with PostgreSQL in Docker. The commands are at the top of that file.
+## Giới hạn
 
-## Tests
+- Gateway kiểm tra 32 KB đầu của nội dung gửi lên. Tấn công nằm sau đoạn này không bị phát hiện.
+- Nhận diện dựa trên mẫu nên có thể bỏ sót biến thể mới hoặc chặn nhầm. Nên chạy Chỉ ghi nhận trước khi chặn trên website thật.
+- Tự động chặn theo hành vi đăng nhập mặc định tắt.
+- Chưa có cơ chế nhiều gateway chạy song song. Dự án không chống được tấn công làm nghẽn đường truyền.
 
-Run the backend tests and rebuild the dashboard after setup.
+## Giấy phép
 
-```sh
-backend/.venv/bin/python -m pytest -q backend/tests
-npm --prefix dashboard run build
-```
-
-With the local lab running and Google Chrome installed, run the browser smoke test from the dashboard directory.
-
-```sh
-(cd dashboard && node smoke.mjs)
-```
-
-The test checks desktop and mobile layouts, navigation, event search and the creation and removal of a simulation policy.
-
-## License
-
-AccessGuard is distributed under the [GNU General Public License, version 3](LICENSE). See [NOTICE.md](NOTICE.md) for the upstream revision, modifications and third-party credits.
+[GNU GPL phiên bản 3](LICENSE). Nguồn gốc balooProxy, dữ liệu bản đồ và phông chữ được ghi trong [NOTICE.md](NOTICE.md).

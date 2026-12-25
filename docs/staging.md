@@ -1,6 +1,6 @@
 # Private staging
 
-[Local lab](../README.md#quick-start) · [Runtime settings](reference.md#runtime-settings) · [Service templates](../deploy)
+[Local lab](../README.en.md#quick-start) · [Runtime settings](reference.md#runtime-settings) · [Service templates](../deploy)
 
 The staging example separates the gateway from an employee support portal. It exercises operator sign-in, a protected web application, account policies and audit history on two privately connected hosts. For a first evaluation use the single-machine lab.
 
@@ -43,16 +43,18 @@ The proxy returns 404 for `/api/agent/`, sets the client address itself and limi
 
 ## Websites and rules
 
-An administrator adds websites under **Website** and rules under **Luật tùy chỉnh** on the dashboard. The API stores them in the database and writes `sites.json`. The gateway reloads that file within about a second.
+An administrator adds websites under **Website** and rules under **Cho phép & Chặn** on the dashboard. The API stores them in the database and writes `sites.json`. The gateway reloads that file within about a second.
 
 A request for a protected website passes nginx, which terminates TLS, then the gateway on `127.0.0.1:18080`, then the backend address. The gateway checks, in this order:
 
-1. addresses blocked under **Chính sách**
-2. operator rules, first match wins
-3. SQL injection, XSS and path traversal patterns in the URL, unless switched off for the website
-4. request limits and the browser check
+1. addresses blocked under **Cho phép & Chặn** or by a rate limit
+2. custom rules, first match wins, and an allow rule skips the steps below
+3. [attack modules](reference.md#attack-modules), which only record when the website's protection is off
+4. the access limit
+5. the browser check
+6. the error limit, after the website has answered
 
-Request bodies are not inspected. The browser check is off for new websites, because search engines, webhooks and API clients cannot pass it.
+The browser check is off for new websites, because search engines, webhooks and API clients cannot pass it. For locations on the map, build [geo.tsv](reference.md#location-data) in the gateway's working directory, readable by `kemshield`, and restart `kemshield-edge`.
 
 [install-sites.sh](../deploy/install-sites.sh) installs a [publisher](../deploy/sites.py) that runs as root. systemd starts it when `sites.json` changes and every minute. It accepts only domain names from that file, writes one nginx file, restores the old one if `nginx -t` fails, and skips names that another nginx file already serves. Settings in `/etc/kemshield/sites.env`:
 

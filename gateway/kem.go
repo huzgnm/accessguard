@@ -3,54 +3,54 @@
 package server
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
-	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// The API uses the same file, so both sides classify a request identically.
+// The API uses the same file to classify requests in nginx logs.
 //
 //go:embed signatures.json
 var signatureFile []byte
-var signatures = map[string]*regexp.Regexp{}
 
 // Rotate well before the event file becomes a disk problem.
 const maxLog = 64 << 20
 
+// unescape decodes what it can. Go's own decoder rejects the whole text at the first
+// malformed "%", which an attacker could use to hide the rest from inspection.
 func unescape(s string) string {
-	if out, err := url.QueryUnescape(s); err == nil {
-		return out
+	if !strings.ContainsAny(s, "%+") {
+		return s
 	}
-	return s
-}
-
-// inspect returns only a tag. The query string is never written to the event file.
-func inspect(target string) string {
-	if len(target) > 4096 {
-		target = target[:4096]
-	}
-	text := unescape(unescape(target))
-	path, _, _ := strings.Cut(text, "?")
-	for _, tag := range []string{"sqli", "xss", "traversal"} {
-		if signatures[tag].MatchString(text) {
-			return tag
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '+':
+			out = append(out, ' ')
+		case s[i] == '%' && i+2 < len(s):
+			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				out = append(out, byte(v))
+				i += 2
+				continue
+			}
+			fallthrough
+		default:
+			out = append(out, s[i])
 		}
 	}
-	if signatures["probe"].MatchString(path) {
-		return "probe"
-	}
-	return ""
+	return string(out)
 }
 
 type snapshot struct {
 	Blocked map[string]int64 `json:"blocked"`
+	Trusted map[string]int64 `json:"trusted"`
 }
 
 var guard struct {
@@ -64,9 +64,9 @@ func init() {
 	if err := json.Unmarshal(signatureFile, &raw); err != nil {
 		panic(err)
 	}
-	for tag, list := range raw {
-		signatures[tag] = regexp.MustCompile("(?i)(?:" + strings.Join(list, ")|(?:") + ")")
-	}
+	loadModules(raw)
+	loadPlaces()
+	go sweepFlood()
 	go func() {
 		for {
 			raw, err := os.ReadFile("policy.json")
@@ -144,37 +144,45 @@ func observe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	guard.RLock()
-	until := guard.state.Blocked[ip]
+	until, trusted := guard.state.Blocked[ip], guard.state.Trusted[ip] > time.Now().Unix()
 	guard.RUnlock()
-	action, signal, matched := "challenge", inspect(r.URL.RequestURI()), 0
+	action, signal, matched, over := "challenge", "", 0, ""
+	from, status := locate(ip), 0
 	defer func() {
+		if action == "block" {
+			status = http.StatusForbidden
+		} else if status == 0 {
+			status = http.StatusOK
+		}
 		path := r.URL.EscapedPath()
 		if len(path) > 180 {
 			path = path[:180]
 		}
 		select {
-		case stream <- map[string]any{"ip": ip, "source": "proxy", "path": path, "site": r.Host, "method": r.Method, "decision": action, "signal": signal, "rule": matched, "ts": time.Now().Unix()}:
+		case stream <- map[string]any{"ip": ip, "source": "proxy", "path": path, "site": r.Host, "method": r.Method, "decision": action, "signal": signal, "rule": matched, "limit": over, "country": from, "status": status, "ts": time.Now().Unix()}:
 		default:
 			os.WriteFile("overflow", []byte("telemetry dropped"), 0600)
 		}
 	}()
-	if until > time.Now().Unix() {
+	if until > time.Now().Unix() || (!trusted && holding(flood.held, ip)) {
 		action = "block"
-		http.Error(w, "AccessGuard: access restricted", http.StatusForbidden)
+		deny(w, r, ip, "Địa chỉ của bạn đang bị tạm chặn.")
 		return
 	}
+	// The reverse proxy reports the backend's answer here, see register.
+	r = r.WithContext(context.WithValue(r.Context(), statusKey, &status))
 	for _, name := range []string{"X-Real-IP", "Proxy-Real-IP", "X-Forwarded-For", "Proxy-Tls-Fp", "Proxy-Tls-Name", "Forwarded"} {
 		r.Header.Del(name)
 	}
 	if known && !place.Challenge {
 		r = withLevel(r, -1)
 	}
-	if found := active.decide(r.Host, describe(r, ip)); found != nil {
+	if found := active.decide(r.Host, describe(r, ip, from)); found != nil {
 		matched = found.ID
 		switch found.Action {
 		case "block":
 			action = "block"
-			http.Error(w, "AccessGuard: blocked by rule", http.StatusForbidden)
+			deny(w, r, ip, "Quản trị viên không cho phép truy cập này.")
 			return
 		case "allow":
 			r = withLevel(r, 0)
@@ -188,10 +196,31 @@ func observe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if known && place.Protect && (signal == "sqli" || signal == "xss" || signal == "traversal") {
+	found := dissect(r)
+	var stop bool
+	signal, stop = active.examine(&found)
+	limited := known && place.Flood && !trusted
+	if known && place.Protect && stop {
 		action = "block"
-		http.Error(w, "AccessGuard: request blocked", http.StatusForbidden)
+		if limited && active.Limits.Attack.reached("attack", ip) {
+			over = "attack"
+		}
+		deny(w, r, ip, "Nội dung yêu cầu có dấu hiệu tấn công.")
 		return
 	}
+	if limited && active.Limits.Access.reached("access", ip) {
+		over = "access"
+		if active.Limits.Access.Action != "challenge" {
+			action = "block"
+			deny(w, r, ip, "Bạn gửi quá nhiều yêu cầu trong thời gian ngắn.")
+			return
+		}
+	}
+	if limited && holding(flood.test, ip) {
+		r = withLevel(r, 2)
+	}
 	middleware(w, r, &action)
+	if limited && action == "allow" && (status == 403 || status == 404) && active.Limits.Error.reached("error", ip) {
+		over = "error"
+	}
 }

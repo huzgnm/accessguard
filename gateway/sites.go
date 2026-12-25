@@ -30,6 +30,7 @@ type site struct {
 	Backend   string `json:"backend"`
 	Protect   bool   `json:"protect"`
 	Challenge bool   `json:"challenge"`
+	Flood     bool   `json:"flood"`
 }
 
 type condition struct {
@@ -49,10 +50,16 @@ type rule struct {
 }
 
 type ruleset struct {
-	Sites   []site `json:"sites"`
-	Rules   []rule `json:"rules"`
-	Ceiling int    `json:"ceiling"`
-	byName  map[string]site
+	Sites   []site            `json:"sites"`
+	Rules   []rule            `json:"rules"`
+	Ceiling int               `json:"ceiling"`
+	Modules map[string]string `json:"modules"`
+	Limits  struct {
+		Access limit `json:"access"`
+		Attack limit `json:"attack"`
+		Error  limit `json:"error"`
+	} `json:"limits"`
+	byName map[string]site
 }
 
 type contextKey int
@@ -60,6 +67,7 @@ type contextKey int
 const (
 	frontKey contextKey = iota
 	levelKey
+	statusKey
 )
 
 var current atomic.Pointer[ruleset]
@@ -111,6 +119,12 @@ func apply(next *ruleset) {
 	current.Store(next)
 }
 
+func note(r *http.Request, code int) {
+	if status, ok := r.Context().Value(statusKey).(*int); ok {
+		*status = code
+	}
+}
+
 func register(s site) {
 	target := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: s.Scheme, Host: s.Backend})
 	target.Transport = &http.Transport{
@@ -122,7 +136,12 @@ func register(s site) {
 		MaxIdleConnsPerHost:   64,
 	}
 	target.FlushInterval = -1
+	target.ModifyResponse = func(res *http.Response) error {
+		note(res.Request, res.StatusCode)
+		return nil
+	}
 	target.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		note(r, http.StatusBadGateway)
 		http.Error(w, "AccessGuard: backend unavailable", http.StatusBadGateway)
 	}
 	domains.DomainsMap.Store(s.Name, domains.DomainSettings{
@@ -159,7 +178,7 @@ func (r *rule) compile() bool {
 				return false
 			}
 			c.expr = expr
-		case c.Field == "method":
+		case c.Field == "method" || c.Field == "country":
 			for _, v := range strings.Split(c.Value, ",") {
 				c.list = append(c.list, strings.ToLower(strings.TrimSpace(v)))
 			}
@@ -175,7 +194,7 @@ type facts struct {
 	values map[string]string
 }
 
-func describe(r *http.Request, ip string) facts {
+func describe(r *http.Request, ip, country string) facts {
 	place := unescape(unescape(r.URL.EscapedPath()))
 	// /shop/../admin and //admin must match a rule for /admin.
 	tidy := path.Clean("/" + place)
@@ -188,6 +207,7 @@ func describe(r *http.Request, ip string) facts {
 		"agent":   r.UserAgent(),
 		"referer": r.Referer(),
 		"method":  r.Method,
+		"country": country,
 	}}
 }
 

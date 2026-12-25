@@ -90,6 +90,7 @@ sites = Table(
     C("backend", S),
     C("protect", B),
     C("challenge", B),
+    C("flood", B, server_default=text("TRUE")),
     C("created", I),
 )
 # Operator rules, evaluated by the gateway in this order.
@@ -113,3 +114,6 @@ def prepare():
     if "signal" not in {c["name"] for c in inspect(engine).get_columns("events")}:
         with engine.begin() as c:
             c.execute(text("ALTER TABLE events ADD COLUMN signal VARCHAR DEFAULT ''"))
+    if "flood" not in {c["name"] for c in inspect(engine).get_columns("sites")}:
+        with engine.begin() as c:
+            c.execute(text("ALTER TABLE sites ADD COLUMN flood BOOLEAN DEFAULT TRUE"))

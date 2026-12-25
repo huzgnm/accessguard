@@ -1,0 +1,224 @@
+{
+  "sqli": {
+    "name": "SQL Injection",
+    "hint": "Chèn câu lệnh SQL qua tham số: UNION SELECT, ' OR 1=1, SLEEP()",
+    "inherit": "sqli",
+    "body": [
+      "\\bunion\\b[\\s/*(]+(?:all[\\s/*(]+|distinct[\\s/*(]+)?select\\b\\s*[\\w@*('\"]+[^\\n]{0,80}?(?:,|\\bfrom\\b|\\(|--)",
+      "['\"]\\s*\\)*\\s*(?:or|and|\\|\\|)\\s+\\(*\\s*['\"]?\\w+['\"]?\\s*(?:=|<|>|like)\\s*['\"]?\\w+",
+      "(?:['\";)]|\\b(?:select|and|or))\\s*\\(*\\s*(?:sleep|pg_sleep|benchmark)\\s*\\(\\s*\\d",
+      "\\b(?:extractvalue|updatexml|load_file)\\s*\\(",
+      "\\bwaitfor\\s+delay\\s+['\"]",
+      "['\"]\\s*\\)*\\s*;\\s*(?:drop|delete|insert|update|alter|exec|shutdown)\\s+\\w",
+      "\\binformation_schema\\s*\\.",
+      "['\"]\\s*\\)*\\s*(?:--|#)\\s*$"
+    ],
+    "strict": [
+      "['\"]\\s*\\)*\\s*(?:or|and)\\b",
+      "\\b(?:select|insert|delete|update)\\b[^\\n]{1,80}\\b(?:from|into|set|where)\\b",
+      "/\\*[^\\n]{0,80}\\*/",
+      "\\b(?:char|concat|group_concat|hex|ascii|substring|version|database)\\s*\\("
+    ]
+  },
+  "xss": {
+    "name": "Cross-site Scripting (XSS)",
+    "hint": "Chèn mã JavaScript: thẻ script, thuộc tính onerror, javascript:",
+    "inherit": "xss",
+    "body": [
+      "<\\s*/?\\s*script\\b",
+      "<[^>\\n]{1,200}\\bon(?:error|load|click|mouse\\w+|focus\\w*|blur|toggle|animation\\w+|pointer\\w+|key\\w+|submit|begin)\\s*=",
+      "<\\s*iframe\\b[^>\\n]{0,200}\\bsrc(?:doc)?\\s*=\\s*[\"']?\\s*(?:javascript|data)\\s*:",
+      "\\b(?:href|src|action|formaction)\\s*=\\s*[\"']?\\s*javascript\\s*:"
+    ],
+    "strict": [
+      "<\\s*(?:iframe|object|embed|svg|img|link|meta|base|math)\\b",
+      "\\bdocument\\s*\\.\\s*(?:cookie|domain|write)\\b",
+      "\\bwindow\\s*\\.\\s*location\\b",
+      "\\bdata:text/html\\b"
+    ]
+  },
+  "php": {
+    "name": "Thực thi mã PHP",
+    "hint": "Thẻ <?php, eval($_POST[...]), base64_decode()",
+    "any": [
+      "<\\?(?:php\\b|=)",
+      "\\b(?:eval|assert|system|shell_exec|passthru|popen|proc_open|call_user_func)\\s*\\(\\s*(?:\\$_|@?\\$\\w|base64_decode|gzinflate|str_rot13|['\"])",
+      "\\$_(?:get|post|request|cookie|server|files)\\s*\\[",
+      "\\b(?:allow_url_include|auto_prepend_file)\\b",
+      "\\bbase64_decode\\s*\\(\\s*['\"$]"
+    ],
+    "strict": ["\\b(?:phpinfo|eval|assert|system|exec|shell_exec|passthru)\\s*\\("]
+  },
+  "java": {
+    "name": "Thực thi mã Java, Log4Shell",
+    "hint": "${jndi:ldap://...}, OGNL, Runtime.getRuntime(), kể cả trong User-Agent",
+    "any": [
+      "\\$\\{[^}\\n]{0,60}(?:jndi|lower:|upper:|env:|sys:|::-)",
+      "\\bjava\\.lang\\.(?:runtime|processbuilder|system|class)\\b",
+      "\\bgetruntime\\s*\\(\\s*\\)",
+      "#_memberaccess|@ognl\\.|\\bognl\\.ognlcontext",
+      "\\bclass\\.module\\.classloader\\b",
+      "%\\{\\s*[(#]"
+    ],
+    "agent": ["\\$\\{[^}\\n]{0,60}(?:jndi|lower:|upper:|env:|sys:|::-)"],
+    "strict": ["\\b(?:ldaps?|rmi|iiop)://", "\\bjavax?\\.[a-z]+\\.[a-z]+"]
+  },
+  "asp": {
+    "name": "Thực thi mã ASP/.NET",
+    "hint": "<% eval request %>, System.Diagnostics.Process",
+    "any": [
+      "<%\\s*(?:@\\s*page|eval|execute|response\\.|request\\.|server\\.)",
+      "\\bsystem\\.diagnostics\\.process\\b",
+      "\\bwscript\\.shell\\b",
+      "\\bserver\\.createobject\\s*\\("
+    ],
+    "strict": ["<%"]
+  },
+  "deserial": {
+    "name": "Giải tuần tự không an toàn",
+    "hint": "Đối tượng Java, PHP, Python được mã hóa trong tham số hoặc nội dung gửi lên",
+    "any": [
+      "\\brO0AB[A-Za-z0-9+/]",
+      "\\baced0005",
+      "\\b[oc]:\\d{1,5}:\"[\\w\\\\]{1,200}\":\\d+:\\{",
+      "\\b__(?:reduce|import)__\\b"
+    ],
+    "raw": [
+      "\"@type\"\\s*:\\s*\"(?:com|org|java|javax|sun)\\.",
+      "!!(?:python/object|javax?\\.)"
+    ],
+    "strict": ["\\ba:\\d+:\\{(?:i|s):\\d", "\\bpickle\\b"]
+  },
+  "include": {
+    "name": "Chèn tệp (LFI, RFI)",
+    "hint": "php://filter, phar://, expect://, file:///",
+    "any": [
+      "\\bphp://(?:filter|input|fd|memory|temp)",
+      "\\b(?:phar|expect|zip|glob|zlib)://",
+      "\\bfile:///",
+      "=\\s*data:text/(?:plain|x-php)[;,]"
+    ],
+    "strict": ["=\\s*(?:https?|ftp)://[^\\s]{1,300}\\.(?:txt|php|asp|jsp|inc)\\b"]
+  },
+  "cmdi": {
+    "name": "Chèn lệnh hệ điều hành",
+    "hint": "; cat /etc/passwd, $(id), | bash -i, /dev/tcp",
+    "any": [
+      "(?:[;|`]|&&|\\$\\()\\s*(?:/(?:usr/)?bin/)?(?:id|whoami|uname|ls|pwd|ifconfig|ipconfig|netstat|ps)\\b(?:\\s+-\\w+|\\s+/\\S*)*\\s*(?:$|[;|&`)#])",
+      "(?:[;|`]|&&|\\$\\()\\s*(?:/(?:usr/)?bin/)?(?:cat|tac|nl)\\s+(?:-\\w+\\s+)?(?:/|\\.{1,2}/|~|\\*|\\w+\\.(?:php|conf|txt|env|py|js))",
+      "(?:[;|`&]|\\$\\()\\s*(?:/(?:usr/)?bin/)?(?:wget|curl)\\s+(?:-\\S+\\s+)*(?:https?://|\\w+\\.|\\d)",
+      "(?:[;|`&]|\\$\\()\\s*(?:/(?:usr/)?bin/)?(?:nc|ncat|bash|sh|zsh|python[23]?|perl|ruby|php)\\s+-\\w",
+      "(?:[;|`&]|\\$\\()\\s*ping\\s+-[cn]\\s*\\d",
+      "/bin/(?:ba|z|da|k)?sh\\b",
+      "\\bpowershell(?:\\.exe)?\\s+-",
+      "\\bcmd(?:\\.exe)?\\s+/c\\b",
+      "/dev/tcp/[\\w.]",
+      "\\$\\{?ifs\\b"
+    ],
+    "strict": ["\\$\\([^)\\n]+\\)", "`[^`\\n]+`", "(?:[;|]|&&)\\s*\\w+\\s+-\\w"]
+  },
+  "traversal": {
+    "name": "Vượt thư mục (Path traversal)",
+    "hint": "../../etc/passwd, boot.ini",
+    "inherit": "traversal",
+    "body": [
+      "(?:\\.\\.[/\\\\]){2,}",
+      "/etc/(?:passwd|shadow)\\b",
+      "\\b(?:boot|win)\\.ini\\b"
+    ],
+    "strict": ["\\.\\.[/\\\\]", "/proc/self/", "=\\s*/(?:etc|var/log|proc|root)/"]
+  },
+  "ssti": {
+    "name": "Chèn mẫu (Template Injection)",
+    "hint": "{{7*7}}, {{config}}, ${7*7}",
+    "any": [
+      "\\{\\{[^}\\n]{0,80}(?:__\\w+__|\\d+\\s*\\*\\s*'?\\d+|\\bconfig\\b|\\bself\\.|\\brequest\\.|\\bcycler\\b|\\blipsum\\b)",
+      "[$#]\\{\\s*\\d+\\s*\\*\\s*\\d+\\s*\\}",
+      "<%=\\s*\\d+\\s*\\*",
+      "\\{%\\s*(?:import|include|for|if|set)\\b[^\\n]{0,80}%\\}"
+    ],
+    "strict": ["\\{\\{[^\\n]+?\\}\\}", "\\$\\{[^\\n]+?\\}"]
+  },
+  "nosql": {
+    "name": "NoSQL Injection",
+    "hint": "user[$ne]=1, {\"$gt\": \"\"}, $where",
+    "any": [
+      "\\[\\$(?:ne|gt|gte|lt|lte|nin|regex|where|exists)\\]",
+      "\\$where\\b"
+    ],
+    "raw": ["\"\\$(?:ne|gt|gte|lt|lte|nin|regex|where|exists)\"\\s*:"],
+    "strict": ["\\[\\$\\w+\\]"]
+  },
+  "xxe": {
+    "name": "Thực thể XML ngoài (XXE)",
+    "hint": "<!ENTITY x SYSTEM \"file:///etc/passwd\">",
+    "any": [
+      "<!entity\\s+%?\\s*[\\w.-]+\\s+(?:system|public)\\b",
+      "<!doctype[^>\\[\\n]{0,200}\\[\\s*<!entity"
+    ],
+    "raw": [
+      "<!entity\\s+%?\\s*[\\w.-]+\\s+(?:system|public)\\b",
+      "<!doctype[^>\\[]{0,200}\\[\\s*<!entity"
+    ],
+    "strict": ["<!entity\\b", "<!doctype[^>]{0,200}\\["]
+  },
+  "ssrf": {
+    "name": "Giả mạo yêu cầu phía máy chủ (SSRF)",
+    "hint": "Tham số trỏ tới 169.254.169.254, gopher://",
+    "any": [
+      "=\\s*https?://(?:[^/@\\s]{0,80}@)?(?:169\\.254\\.\\d+\\.\\d+|metadata\\.google\\.internal|100\\.100\\.100\\.200)",
+      "\\b(?:gopher|dict)://"
+    ],
+    "strict": [
+      "=\\s*https?://(?:[^/@\\s]{0,80}@)?(?:localhost|0\\.0\\.0\\.0|127\\.|10\\.|192\\.168\\.|172\\.(?:1[6-9]|2\\d|3[01])\\.|\\[::)"
+    ]
+  },
+  "crlf": {
+    "name": "Chèn tiêu đề HTTP (CRLF)",
+    "hint": "%0d%0aSet-Cookie:, %0d%0aLocation:",
+    "target": [
+      "[\\r\\n]+\\s*(?:set-cookie|location|content-(?:type|length)|x-[\\w-]+)\\s*:",
+      "[\\r\\n]+\\s*http/1\\.[01]\\b"
+    ],
+    "targetstrict": ["[\\r\\n]"]
+  },
+  "upload": {
+    "name": "Tải lên tệp nguy hiểm",
+    "hint": "Tệp .php, .jsp, .aspx, .phar, .htaccess hoặc ảnh có chứa mã PHP",
+    "file": [
+      "\\.(?:php\\d?|phtml|phar|jspx?|aspx?|ashx|asmx|cer|cgi|war|htaccess)(?:\\s*$|[.;:\\x00])"
+    ],
+    "filestrict": [
+      "\\.(?:exe|dll|bat|cmd|ps1|sh|py|pl|rb|vbs|scr|hta|svg|x?html?|shtml)(?:\\s*$|[.;:\\x00])"
+    ],
+    "upload": ["<\\?php\\b", "<%\\s*@\\s*page\\b"]
+  },
+  "scanner": {
+    "name": "Công cụ quét tự động",
+    "hint": "sqlmap, nikto, nuclei, wpscan. Mức nghiêm ngặt chặn cả curl, python-requests",
+    "agent": [
+      "sqlmap|nikto|nessus|acunetix|netsparker|invicti|nuclei|wpscan|masscan|zgrab|dirbuster|gobuster|feroxbuster|ffuf|wfuzz|fuzz faster|havij|hydra|openvas|arachni|w3af|jaeles|whatweb|commix|xsstrike|nmap scripting"
+    ],
+    "agentstrict": [
+      "^$",
+      "^(?:curl|wget|python-requests|python-urllib|python-httpx|aiohttp|go-http-client|java/|libwww-perl|scrapy|okhttp|axios|node-fetch)"
+    ]
+  },
+  "probe": {
+    "name": "Dò tệp nhạy cảm",
+    "hint": ".env, .git, bản sao lưu .sql. Mức nghiêm ngặt chặn cả trang quản trị WordPress",
+    "path": [
+      "/\\.(?:env|git|svn|hg|aws|ssh|htpasswd|htaccess|ds_store)\\b",
+      "/(?:wp-config|phpinfo|shell)\\.php",
+      "/(?:server-status|_ignition|hnap1|boaform)\\b",
+      "/actuator/(?:env|heapdump|gateway)",
+      "/vendor/phpunit/",
+      "/[^/?]*\\.(?:bak|old|sql|swp)$"
+    ],
+    "pathstrict": [
+      "/(?:wp-login|xmlrpc|config|setup|install)\\.php",
+      "/(?:phpmyadmin|pma|wp-admin|wp-content|cgi-bin|actuator|solr|jenkins|manager/html)\\b",
+      "/[^/?]*\\.tar\\.gz$"
+    ]
+  }
+}

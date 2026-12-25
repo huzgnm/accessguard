@@ -3,250 +3,273 @@ import { createRoot } from "react-dom/client";
 import {
   Activity,
   ArrowRight,
-  ArrowUpRight,
-  Bell,
   BookOpen,
-  ChartNoAxesCombined,
-  ChevronDown,
-  ChevronRight,
-  Clock3,
-  Globe2,
-  LayoutDashboard,
-  LockKeyhole,
-  Menu,
-  Monitor,
-  Play,
-  Plus,
-  Radio,
-  RefreshCw,
-  Search,
-  Settings2,
-  ShieldBan,
-  ShieldCheck,
-  ShieldQuestion,
-  Sun,
-  Moon,
-  X,
-  Check,
-  Server,
+  Bot,
   BrainCircuit,
+  ChartNoAxesCombined,
+  Clock3,
+  Gauge,
+  Globe2,
   History,
   ListFilter,
+  LockKeyhole,
   LogOut,
+  Menu,
+  Moon,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Server,
+  Settings2,
+  ShieldAlert,
+  Sun,
+  X,
 } from "lucide-react";
 import {
+  Bars,
   Chart,
-  World,
-  NetworkFlow,
-  Spark,
+  Trend,
   actions,
-  colors,
-  names,
   clock,
-  number,
+  colors,
   country,
+  flag,
+  names,
+  number,
+  percent,
+  short,
+  stamp,
   type Row,
 } from "./visuals";
+import { Geo } from "./globe";
+import { Attacks, Behaviour, Bots, Flood, type Module } from "./attacks";
 import { Rules, Websites } from "./protect";
+import { Dialog, Empty, Tabs, useApi, type Config, type Policy } from "./ui";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
-type Policy = {
-  id: number;
-  kind: string;
-  target: string;
-  reason: string;
-  until: number;
-  actor: string;
-};
-type Config = {
-  threshold: number;
-  limit: number;
-  automatic: boolean;
-  ceiling: number;
-  disabled: string[];
-};
 type Data = {
   ts: number;
   series: number[][];
   items: Row[];
   countries: Record<string, number>;
-  sites: Record<string, number>;
+  origins: Record<string, number>;
+  kinds: Record<string, number>;
+  totals: Record<
+    | "requests"
+    | "blocked"
+    | "challenged"
+    | "visitors"
+    | "attackers"
+    | "errors4"
+    | "errors5",
+    number
+  >;
+  pulse: number[];
+  attackers: [string, string, number][];
+  targets: [string, string, number][];
+  causes: [string, number][];
+  located: boolean;
   domains: string[];
   policies: Policy[];
   audit: { id: number; actor: string; ts: number; detail: string }[];
   config: Config;
   channels: Record<string, boolean>;
   gateway: boolean;
-  origin: boolean;
   dropped: boolean;
   database: string;
 };
-const nav = [
-  "Tổng quan",
-  "Lưu lượng",
-  "Sự kiện",
-  "Phân tích rủi ro",
-  "Chính sách",
-  "Website",
-  "Nhật ký kiểm toán",
-  "Cài đặt",
-  "Luật tùy chỉnh",
-];
-// The new page sits next to the related ones without renumbering the tabs.
-const order = [0, 1, 2, 3, 4, 8, 5, 6, 7];
-const icons = [
-  LayoutDashboard,
-  ChartNoAxesCombined,
-  Activity,
-  BrainCircuit,
-  ShieldCheck,
-  Globe2,
-  History,
-  Settings2,
-  ListFilter,
+const pages = {
+  stats: ["Thống kê", ChartNoAxesCombined, "Giám sát"],
+  events: ["Sự kiện", Activity, ""],
+  sites: ["Website", Globe2, "Bảo vệ"],
+  attacks: ["Tấn công", ShieldAlert, ""],
+  rules: ["Cho phép & Chặn", ListFilter, ""],
+  flood: ["HTTP Flood", Gauge, ""],
+  bots: ["Chống bot", Bot, ""],
+  behaviour: ["Hành vi đăng nhập", BrainCircuit, ""],
+  audit: ["Nhật ký kiểm toán", History, "Hệ thống"],
+  settings: ["Cài đặt", Settings2, ""],
+} as const;
+type Page = keyof typeof pages;
+// These pages show and change the running gateway, so sample data has no place there.
+const real: Page[] = ["sites", "attacks", "flood", "bots", "behaviour"];
+const ranges: [number, string][] = [
+  [5, "5 phút qua"],
+  [15, "15 phút qua"],
+  [60, "1 giờ qua"],
+  [1440, "24 giờ qua"],
+  [10080, "7 ngày qua"],
 ];
 const kinds: Record<string, string> = {
   ip: "Chặn IP",
   account: "Khóa tài khoản",
   trust: "IP tin cậy",
 };
-// Keys match RULES in detection/engine.py.
-const builtin: [string, string, (c: Config) => string][] = [
-  ["guess", "Dò mật khẩu", (c) => `${c.threshold} lần sai / 10 phút`],
-  ["slow", "Dò mật khẩu chậm", (c) => `${2 * c.threshold} lần sai / giờ`],
-  ["spray", "Rải mật khẩu", (c) => `${c.threshold} tài khoản / giờ`],
-  [
-    "spread",
-    "Tấn công phân tán",
-    (c) => `${c.threshold} lần sai, từ 2 IP lạ`,
-  ],
-  [
-    "stuffing",
-    "Nhồi thông tin đăng nhập",
-    (c) => `${3 * c.threshold} IP lạ, ${2 * c.threshold} tài khoản`,
-  ],
-  ["scan", "Dò quét đường dẫn", () => "15 lỗi 404 hoặc 3 tệp nhạy cảm"],
-  ["signature", "SQLi, XSS, traversal", () => "2 yêu cầu / 10 phút"],
-  ["rate", "Tần suất", (c) => `trên ${c.limit} yêu cầu / phút`],
-  ["admin", "Trang quản trị từ IP lạ", () => "3 lần bị từ chối"],
-  ["model", "Hành vi bất thường", () => "Isolation Forest kèm IP lạ"],
-];
-const signals: Record<string, string> = {
-  sqli: "SQL Injection",
-  xss: "XSS",
-  traversal: "Path traversal",
-  probe: "Dò tệp nhạy cảm",
-};
-const flag = (cc: string) =>
-  cc
-    ? Array.from(cc, (x) =>
-        String.fromCodePoint(x.charCodeAt(0) + 127397),
-      ).join("")
-    : "—";
-const labels = ["Tổng sự kiện", "Cho phép", "Đã chặn", "Yêu cầu xác minh"];
-function Overview({ d }: { d: Data }) {
-  const sum = d.series.reduce((s, p) => s + p[1] + p[2] + p[3], 0);
+const lightTheme = () => localStorage.getItem("theme") !== "dark";
+
+function Tiles({ items }: { items: [string, string, string, string?][] }) {
   return (
-    <div className="metrics">
-      {labels.map((label, i) => {
-        const Icon = [Activity, ShieldCheck, ShieldBan, ShieldQuestion][i];
-        const values = d.series.map((p) => (i ? p[i] : p[1] + p[2] + p[3]));
-        const total = values.reduce((a, b) => a + b, 0);
-        const rate = total / (60 * (d.series[1][0] - d.series[0][0]));
-        return (
-          <section
-            className="panel metric"
-            key={label}
-            style={{ color: colors[i] }}
-          >
-            <div>
-              <span className="mark">
-                <Icon />
-              </span>
-              {label}
-            </div>
-            <strong>{number(total)}</strong>
-            <small>
-              {i
-                ? sum
-                  ? ((100 * total) / sum).toFixed(1).replace(".", ",") +
-                    "% tổng số"
-                  : "Chưa có dữ liệu"
-                : rate.toLocaleString("vi-VN", { maximumFractionDigits: 2 }) +
-                  " sự kiện/s"}
-            </small>
-            <Spark data={values} color={colors[i]} />
-          </section>
-        );
-      })}
+    <div className="tiles">
+      {items.map(([label, value, note, tone]) => (
+        <section className="panel tile" key={label}>
+          <span>{label}</span>
+          <strong className={tone}>{value}</strong>
+          <small>{note}</small>
+        </section>
+      ))}
     </div>
   );
 }
-function Countries({ d }: { d: Data }) {
-  const list = Object.entries(d.countries).sort((a, b) => b[1] - a[1]);
-  const total = list.reduce((s, p) => s + p[1], 0);
+function Traffic({ d, light }: { d: Data; light: boolean }) {
+  const t = d.totals;
+  const all = d.series.map((p) => p[1] + p[2] + p[3]);
+  const rate = d.pulse.slice(-10).reduce((a, b) => a + b, 0) / 10;
   return (
-    <section className="panel sources">
-      <div className="panel-head">
-        <h2>Nguồn bị chặn</h2>
-        <div className="spacer" />
-        <Globe2 />
+    <>
+      <Tiles
+        items={[
+          ["Yêu cầu", short(t.requests), number(t.requests) + " lượt"],
+          ["Khách truy cập", short(t.visitors), "địa chỉ IP"],
+          [
+            "Đã chặn",
+            short(t.blocked),
+            percent(t.blocked, t.requests) + " số yêu cầu",
+            "red",
+          ],
+          ["IP bị chặn", short(t.attackers), "địa chỉ IP", "red"],
+          [
+            "Lỗi 4xx",
+            short(t.errors4),
+            percent(t.errors4, t.requests) + " số yêu cầu",
+          ],
+          [
+            "Lỗi 5xx",
+            short(t.errors5),
+            percent(t.errors5, t.requests) + " số yêu cầu",
+          ],
+        ]}
+      />
+      <div className="split">
+        <Geo
+          origins={d.origins}
+          blocked={d.countries}
+          light={light}
+          located={d.located}
+        />
+        <div className="stack">
+          <section className="panel mini">
+            <h2>Yêu cầu mỗi giây</h2>
+            <strong>{rate.toLocaleString("vi-VN")}</strong>
+            <small>cao nhất {number(Math.max(...d.pulse))} trong 60 giây</small>
+            <Bars data={d.pulse} />
+          </section>
+          <section className="panel mini">
+            <h2>Yêu cầu</h2>
+            <strong>{short(t.requests)}</strong>
+            <Trend data={all} color={colors[1]} />
+          </section>
+          <section className="panel mini">
+            <h2>Đã chặn</h2>
+            <strong className="red">{short(t.blocked)}</strong>
+            <Trend data={d.series.map((p) => p[2])} color={colors[2]} />
+          </section>
+        </div>
       </div>
-      {total ? (
-        <>
-          <div className="country-title">
-            <span>Quốc gia</span>
-            <span>Sự kiện</span>
+      <Chart data={d.series} />
+    </>
+  );
+}
+function Top({
+  title,
+  rows,
+  none,
+}: {
+  title: string;
+  rows: [string, number, string?][];
+  none: string;
+}) {
+  return (
+    <section className="panel body">
+      <h2>{title}</h2>
+      <div className="ranks">
+        {rows.map(([name, n, note], i) => (
+          <div key={i}>
+            <span title={name}>
+              {name}
+              {note && <small>{note}</small>}
+            </span>
+            <b title={number(n)}>{short(n)}</b>
+            <div className="rail bad">
+              <i style={{ width: Math.max(2, (100 * n) / rows[0][1]) + "%" }} />
+            </div>
           </div>
-          <div className="ranking">
-            {list.slice(0, 6).map(([cc, n]) => (
-              <div className="country" key={cc}>
-                <b>{flag(cc)}</b>
-                <div>
-                  <span>{country(cc)}</span>
-                  <small>{number(n)}</small>
-                  <div className="rail">
-                    <i style={{ width: (100 * n) / list[0][1] + "%" }} />
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <footer>
-            {list.length} quốc gia đã định vị <b>{number(total)} lượt</b>
-          </footer>
-        </>
-      ) : (
-        <Empty text="Chưa có lượt chặn kèm vị trí" />
-      )}
+        ))}
+      </div>
+      {!rows.length && <Empty text={none} />}
     </section>
   );
 }
-function Empty({ text }: { text: string }) {
+function Security({ d, label }: { d: Data; label: (key: string) => string }) {
+  const t = d.totals;
+  const none = "Chưa có lượt chặn";
   return (
-    <div className="empty">
-      <Monitor />
-      {text}
-    </div>
+    <>
+      <Tiles
+        items={[
+          [
+            "Đã chặn",
+            short(t.blocked),
+            percent(t.blocked, t.requests) + " số yêu cầu",
+            "red",
+          ],
+          ["IP bị chặn", short(t.attackers), "địa chỉ IP", "red"],
+          [
+            "Yêu cầu xác minh",
+            short(t.challenged),
+            percent(t.challenged, t.requests) + " số yêu cầu",
+          ],
+          [
+            "IP đang bị cấm",
+            number(d.policies.filter((p) => p.kind === "ip").length),
+            "chính sách còn hiệu lực",
+          ],
+        ]}
+      />
+      <div className="settings">
+        <Top
+          title="Loại tấn công"
+          none="Chưa nhận diện tấn công nào"
+          rows={Object.entries(d.kinds)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 8)
+            .map(([k, n]) => [label(k), n])}
+        />
+        <Top
+          title="IP bị chặn nhiều nhất"
+          none={none}
+          rows={d.attackers.map(([ip, cc, n]) => [
+            ip,
+            n,
+            `${flag(cc)} ${country(cc)}`,
+          ])}
+        />
+        <Top
+          title="Đường dẫn bị nhắm tới"
+          none={none}
+          rows={d.targets.map(([site, path, n]) => [path, n, site])}
+        />
+        <Top title="Lý do chặn" none={none} rows={d.causes} />
+      </div>
+    </>
   );
 }
-function Events({
-  d,
-  detail,
-  full = false,
-  risk = false,
-  onMore,
-}: {
-  d: Data;
-  detail: (e: Row) => void;
-  full?: boolean;
-  risk?: boolean;
-  onMore: () => void;
-}) {
+function Events({ d, detail }: { d: Data; detail: (e: Row) => void }) {
   const [q, setQ] = useState(""),
     [act, setAct] = useState(""),
     [src, setSrc] = useState("");
-  const filtered = d.items.filter(
+  const events = d.items.filter(
     (e) =>
       (!act || act === e.action) &&
       (!src || src === e.source) &&
@@ -255,60 +278,40 @@ function Events({
         .toLowerCase()
         .includes(q.toLowerCase()),
   );
-  const events = risk
-    ? [...filtered].sort((a, b) => b.risk - a.risk)
-    : filtered;
   return (
     <section className="panel events">
-      <div className="panel-head">
-        <h2>
-          {risk
-            ? "Xếp hạng theo điểm rủi ro"
-            : full
-              ? "100 sự kiện gần nhất"
-              : "Sự kiện gần đây"}
-        </h2>
-        <div className="spacer" />
-        {!full && (
-          <button className="link" onClick={onMore}>
-            Xem tất cả <ArrowRight />
-          </button>
-        )}
+      <div className="bar">
+        <label className="search">
+          <Search />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Tìm IP, tài khoản, đường dẫn…"
+          />
+        </label>
+        <select
+          aria-label="Quyết định"
+          value={act}
+          onChange={(e) => setAct(e.target.value)}
+        >
+          <option value="">Mọi quyết định</option>
+          {actions.map((a, i) => (
+            <option value={a} key={a}>
+              {names[i]}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Nguồn"
+          value={src}
+          onChange={(e) => setSrc(e.target.value)}
+        >
+          <option value="">Mọi nguồn</option>
+          {["proxy", "nginx", "app", "ssh"].map((a) => (
+            <option key={a}>{a}</option>
+          ))}
+        </select>
       </div>
-      {full && (
-        <div className="filters">
-          <label className="search">
-            <Search />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Tìm IP, tài khoản, đường dẫn…"
-            />
-          </label>
-          <select
-            aria-label="Quyết định"
-            value={act}
-            onChange={(e) => setAct(e.target.value)}
-          >
-            <option value="">Mọi quyết định</option>
-            {actions.map((a, i) => (
-              <option value={a} key={a}>
-                {names[i]}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Nguồn"
-            value={src}
-            onChange={(e) => setSrc(e.target.value)}
-          >
-            <option value="">Mọi nguồn</option>
-            {["proxy", "nginx", "app", "ssh"].map((a) => (
-              <option key={a}>{a}</option>
-            ))}
-          </select>
-        </div>
-      )}
       <div className="scroll">
         <table>
           <thead>
@@ -321,19 +324,20 @@ function Events({
                 "Lý do",
                 "Rủi ro",
                 "Quyết định",
-                "",
               ].map((t) => (
                 <th key={t}>{t}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {events.slice(0, full ? 100 : 7).map((e) => (
+            {events.map((e) => (
               <tr key={e.id} onClick={() => detail(e)}>
                 <td>{clock(e.ts, true)}</td>
                 <td>
-                  <span title={country(e.country)}>{flag(e.country)}</span>{" "}
                   <code>{e.ip}</code>
+                  <small>
+                    {flag(e.country)} {country(e.country)}
+                  </small>
                 </td>
                 <td>{e.source.toUpperCase()}</td>
                 <td className="clip">
@@ -349,7 +353,7 @@ function Events({
                           ? colors[2]
                           : e.risk >= 40
                             ? colors[3]
-                            : colors[1],
+                            : undefined,
                     }}
                   >
                     {e.risk}
@@ -359,11 +363,6 @@ function Events({
                   <span className={"tag " + e.action}>
                     {names[actions.indexOf(e.action)]}
                   </span>
-                </td>
-                <td>
-                  <button aria-label="Chi tiết">
-                    <ChevronRight />
-                  </button>
                 </td>
               </tr>
             ))}
@@ -390,13 +389,13 @@ function LoginGate() {
   }, []);
   if (who === undefined)
     return (
-      <div className="shell login">
+      <div className={"shell login" + (lightTheme() ? " light" : "")}>
         <span>Đang kết nối…</span>
       </div>
     );
   if (who) return <App who={who} out={() => setWho(null)} />;
   return (
-    <div className="shell login">
+    <div className={"shell login" + (lightTheme() ? " light" : "")}>
       <section className="panel body">
         <div className="brand">
           <img src="/shield.svg" />
@@ -404,11 +403,11 @@ function LoginGate() {
             <strong>
               Access<span>Guard</span>
             </strong>
-            <small>L7 ANTI-DDoS PROXY</small>
+            <small>WEB APPLICATION FIREWALL</small>
           </div>
         </div>
         <h1>Đăng nhập quản trị</h1>
-        <p>Tường lửa ứng dụng web</p>
+        <p>Phát hiện và ngăn chặn truy cập bất thường</p>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -471,13 +470,14 @@ function LoginGate() {
 function App({ who, out }: { who: User; out: () => void }) {
   const viewer = who.role !== "admin";
   const [mode, setMode] = useState(who.stage ? "live" : "demo"),
-    [tab, go] = useState(0),
+    [tab, go] = useState<Page>("stats"),
+    [view, look] = useState("traffic"),
     [d, setD] = useState<Data | null>(null),
-    [minutes, range] = useState(15),
+    [minutes, range] = useState(who.stage ? 1440 : 15),
     [site, setSite] = useState(""),
     [paused, pause] = useState(false),
     [menu, setMenu] = useState(false),
-    [light, theme] = useState(localStorage.getItem("theme") === "light");
+    [light, theme] = useState(lightTheme());
   const [message, tell] = useState(""),
     [error, setError] = useState(""),
     [event, detail] = useState<Row | null>(null),
@@ -486,6 +486,9 @@ function App({ who, out }: { who: User; out: () => void }) {
     [busy, working] = useState(false),
     [reload, refresh] = useState(0);
   const demo = mode === "demo";
+  const modules = useApi<Module[]>("modules", 0, 0);
+  const label = (key: string) =>
+    modules?.find((m) => m.key === key)?.name || key;
   const url =
     "/api/overview?mode=" +
     mode +
@@ -538,17 +541,7 @@ function App({ who, out }: { who: User; out: () => void }) {
     policy(null);
     revoke(null);
   }
-  useEffect(() => {
-    function key(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        close();
-        setMenu(false);
-      }
-    }
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
-  function jump(i: number) {
+  function jump(i: Page) {
     go(i);
     close();
     setMenu(false);
@@ -594,98 +587,46 @@ function App({ who, out }: { who: User; out: () => void }) {
       minutes: Number(f.get("minutes")),
     });
   }
-  const high = d?.items.filter((e) => e.risk >= 75).length || 0;
   const status = error
     ? "Mất kết nối"
     : d?.gateway
-      ? "Proxy trực tuyến"
-      : "Proxy ngoại tuyến";
-  const map = d && (
-    <div className="geogrid">
-      {!demo && who.stage && !d.items.some((e) => e.country) ? (
-        <>
-          <NetworkFlow
-            items={d.items}
-            paused={paused}
-            setPaused={pause}
-            gateway={d.gateway}
-            online={d.origin}
-          />
-          <section className="panel sources">
-            <div className="panel-head">
-              <h2>Dịch vụ doanh nghiệp</h2>
-              <Server />
-            </div>
-            <div className="health">
-              {[
-                ["Web proxy", d.gateway],
-                ["Cổng nhân viên", d.origin],
-                ["PostgreSQL", d.database === "postgresql"],
-                ["Ghi nhận sự kiện", !d.dropped],
-              ].map(([n, ok]) => (
-                <div key={String(n)}>
-                  <span>{n}</span>
-                  <span className={ok ? "good" : "warn"}>
-                    {ok ? "Hoạt động" : "Kiểm tra"}
-                  </span>
-                </div>
-              ))}
-              <p>
-                Địa chỉ truy cập là IP cục bộ của đường hầm SSH. Vị trí quốc gia
-                chỉ hiển thị khi có dữ liệu định vị.
-              </p>
-            </div>
-          </section>
-        </>
-      ) : (
-        <>
-          <World
-            items={d.items}
-            demo={demo}
-            paused={paused}
-            setPaused={pause}
-          />
-          <Countries d={d} />
-        </>
-      )}
-    </div>
-  );
+      ? "Gateway đang chạy"
+      : "Gateway ngoại tuyến";
+  const common = { change, viewer, busy, reload };
+  const timed = ["stats", "attacks"].includes(tab);
+  const blocked = demo && real.includes(tab);
   return (
     <div className={"shell" + (light ? " light" : "")}>
       {menu && <div className="scrim" onClick={() => setMenu(false)} />}
       <aside className={menu ? "open" : ""}>
         <div className="brand">
-          <img src="/shield.svg" />
+          <img src="/shield.svg" alt="" />
           <div>
             <strong>
               Access<span>Guard</span>
             </strong>
-            <small>L7 ANTI-DDoS PROXY</small>
+            <small>WEB APPLICATION FIREWALL</small>
           </div>
-          <button className="mobile" onClick={() => setMenu(false)}>
+          <button
+            className="mobile"
+            title="Đóng menu"
+            onClick={() => setMenu(false)}
+          >
             <X />
           </button>
         </div>
         <nav>
-          {order.map((i) => {
-            const name = nav[i];
-            const Icon = icons[i];
+          {(Object.keys(pages) as Page[]).map((key) => {
+            const [name, Icon, group] = pages[key];
             return (
-              <div key={name}>
-                {[0, 4, 6].includes(i) && (
-                  <label>
-                    {i === 0 ? "Giám sát" : i === 4 ? "Bảo vệ" : "Hệ thống"}
-                  </label>
-                )}
+              <div key={key}>
+                {group && <label>{group}</label>}
                 <button
-                  className={tab === i ? "active" : ""}
-                  onClick={() => jump(i)}
+                  className={tab === key ? "active" : ""}
+                  onClick={() => jump(key)}
                 >
                   <Icon />
                   {name}
-                  {i === 2 && high > 0 && (
-                    <em title="Sự kiện rủi ro cao">{high}</em>
-                  )}
                 </button>
               </div>
             );
@@ -697,48 +638,55 @@ function App({ who, out }: { who: User; out: () => void }) {
             <i />
             {status}
           </span>
-          <small>balooProxy · v0.1.0</small>
         </div>
         <div className="user">
           <b>{who.user.slice(0, 2).toUpperCase()}</b>
           <div>
             {viewer ? "Giám sát viên" : "Quản trị viên"}
-            <small>
-              {who.stage ? who.user : "Chạy trên máy này"}
-            </small>
+            <small>{who.stage ? who.user : "Chạy trên máy này"}</small>
           </div>
         </div>
       </aside>
       <main>
         <header>
-          <button className="mobile" onClick={() => setMenu(true)}>
+          <button
+            className="mobile"
+            title="Mở menu"
+            onClick={() => setMenu(true)}
+          >
             <Menu />
           </button>
-          <div className="breadcrumb">
-            <Layers />
-            AccessGuard <ChevronRight />
-            <strong>{nav[tab]}</strong>
+          <h1>{pages[tab][0]}</h1>
+          <div className="sub">
+            {!error && <i className={paused ? "off" : ""} />}
+            {error || (paused ? "Đã tạm dừng" : d && clock(d.ts, true))}
           </div>
           <div className="spacer" />
-          <div className="toggle">
-            {["demo", "live"].map((k, i) => (
-              <button
-                key={k}
-                className={mode === k ? "selected" : ""}
-                onClick={() => {
-                  if (mode !== k) {
-                    setSite("");
-                    setMode(k);
-                    pause(false);
-                    close();
-                  }
-                }}
-              >
-                {i ? <Radio /> : <Play />}
-                {i ? "Thực tế" : "Mô phỏng"}
-              </button>
-            ))}
-          </div>
+          {!who.stage && (
+            <Tabs
+              small
+              value={mode}
+              items={{ demo: "Mô phỏng", live: "Thực tế" }}
+              set={(k) => {
+                if (mode === k) return;
+                setSite("");
+                setMode(k);
+                pause(false);
+                close();
+              }}
+            />
+          )}
+          <button
+            aria-label="Tạm dừng"
+            aria-pressed={paused}
+            title={paused ? "Tiếp tục" : "Tạm dừng"}
+            onClick={() => pause(!paused)}
+          >
+            {paused ? <Play /> : <Pause />}
+          </button>
+          <button title="Làm mới" onClick={() => refresh((x) => x + 1)}>
+            <RefreshCw />
+          </button>
           <button
             title="Đổi giao diện"
             onClick={() => {
@@ -747,14 +695,6 @@ function App({ who, out }: { who: User; out: () => void }) {
             }}
           >
             {light ? <Moon /> : <Sun />}
-          </button>
-          <button
-            className="bell"
-            title="Sự kiện rủi ro cao"
-            onClick={() => jump(3)}
-          >
-            <Bell />
-            {high > 0 && <i />}
           </button>
           {who.stage && (
             <button
@@ -773,63 +713,47 @@ function App({ who, out }: { who: User; out: () => void }) {
           )}
         </header>
         <div className="content">
-          <div className="intro">
-            <div>
-              <h1>{tab === 0 ? "Tổng quan bảo mật" : nav[tab]}</h1>
-              <div className="sub">
-                {!error && <i className={paused ? "off" : ""} />}
-                {error ||
-                  (paused
-                    ? "Đã tạm dừng"
-                    : demo
-                      ? "Dữ liệu mô phỏng"
-                      : "Nhật ký thực tế")}
-                {d && " · " + clock(d.ts, true)}
-              </div>
-            </div>
+          {(timed || tab === "events") && !blocked && (
             <div className="tools">
-              {[0, 1, 2, 3, 5].includes(tab) && (
-                <>
-                  <label>
-                    <Globe2 />
-                    <select
-                      aria-label="Website"
-                      value={site}
-                      onChange={(e) => setSite(e.target.value)}
-                    >
-                      <option value="">Tất cả website</option>
-                      {d?.domains.map((x) => (
-                        <option key={x}>{x}</option>
-                      ))}
-                    </select>
-                    <ChevronDown />
-                  </label>
-                  <label>
-                    <Clock3 />
-                    <select
-                      aria-label="Khoảng thời gian"
-                      value={minutes}
-                      onChange={(e) => range(Number(e.target.value))}
-                    >
-                      {[5, 15, 60].map((n) => (
-                        <option value={n} key={n}>
-                          {n === 60 ? "1 giờ qua" : n + " phút qua"}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown />
-                  </label>
-                </>
+              {tab === "stats" && (
+                <Tabs
+                  value={view}
+                  items={{ traffic: "Lưu lượng", security: "Bảo mật" }}
+                  set={look}
+                />
               )}
-              <button
-                className="box"
-                title="Làm mới"
-                onClick={() => refresh((x) => x + 1)}
-              >
-                <RefreshCw />
-              </button>
+              <div className="spacer" />
+              <label>
+                <Globe2 />
+                <select
+                  aria-label="Website"
+                  value={site}
+                  onChange={(e) => setSite(e.target.value)}
+                >
+                  <option value="">Tất cả website</option>
+                  {d?.domains.map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </label>
+              {timed && (
+                <label>
+                  <Clock3 />
+                  <select
+                    aria-label="Khoảng thời gian"
+                    value={minutes}
+                    onChange={(e) => range(Number(e.target.value))}
+                  >
+                    {ranges.map(([n, text]) => (
+                      <option value={n} key={n}>
+                        {text}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
-          </div>
+          )}
           {d?.dropped && !demo && (
             <div className="notice">
               Đã có sự kiện bị bỏ qua do hàng đợi đầy.
@@ -837,281 +761,187 @@ function App({ who, out }: { who: User; out: () => void }) {
           )}
           {!d ? (
             <Empty text={error || "Đang kết nối…"} />
+          ) : blocked ? (
+            <section className="panel">
+              <Empty text="Trang này điều khiển gateway thật, không có dữ liệu mô phỏng" />
+              <button
+                className="primary middle"
+                onClick={() => setMode("live")}
+              >
+                Chuyển sang Thực tế
+              </button>
+            </section>
           ) : (
             <>
-              {tab < 2 && <Overview d={d} />}
-              {tab === 0 && map}
-              {tab < 2 && <Chart data={d.series} />}
-              {tab === 1 && map}
-              {tab === 3 && (
-                <section className="panel body">
-                  <h2>
-                    <BrainCircuit /> Isolation Forest
-                  </h2>
-                  <p>
-                    Trong {d.items.length} sự kiện gần nhất có{" "}
-                    <b>{high} sự kiện rủi ro cao</b> (từ 75 điểm). Điểm rủi ro
-                    kết hợp các luật với tín hiệu bất thường. Mô hình được huấn
-                    luyện bằng dữ liệu mô phỏng.
-                  </p>
-                  <div className="risk-bars">
-                    {["Thấp", "Trung bình", "Cao"].map((label, i) => {
-                      const n = d.items.filter(
-                        (e) => (e.risk >= 75 ? 2 : e.risk >= 40 ? 1 : 0) === i,
-                      ).length;
-                      return (
-                        <div key={label}>
-                          {label} · {n}
-                          <div className="rail">
-                            <i
-                              style={{
-                                width:
-                                  (100 * n) / Math.max(1, d.items.length) + "%",
-                                background: colors[[1, 3, 2][i]],
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-              {tab <= 3 && (
-                <Events
-                  d={d}
-                  key={tab + mode}
-                  detail={detail}
-                  full={tab >= 2}
-                  risk={tab === 3}
-                  onMore={() => jump(2)}
-                />
-              )}
-              {tab === 4 && (
-                <section className="panel body">
-                  <div className="row">
-                    <h2>Chính sách đang áp dụng</h2>
-                    <button
-                      className="primary"
-                      disabled={viewer}
-                      onClick={() => policy({ kind: "ip", target: "" })}
-                    >
-                      <Plus />
-                      Thêm chính sách
-                    </button>
-                  </div>
-                  <p>
-                    {demo
-                      ? "Chính sách mô phỏng chỉ điều chỉnh các dòng sự kiện mẫu, không thay đổi biểu đồ tổng hợp và proxy thật."
-                      : "Chặn IP áp dụng tại gateway. Tài khoản được kiểm tra qua API quyết định của ứng dụng. IP tin cậy được ưu tiên."}
-                  </p>
-                  {d.policies.map((p) => (
-                    <div key={p.id} className="record">
-                      <ShieldCheck />
-                      <div>
-                        <b>
-                          {kinds[p.kind]} · {p.target}
-                        </b>
-                        <small>
-                          {p.reason} · {p.actor}
-                        </small>
-                      </div>
-                      <div className="spacer" />
-                      <span>Còn {Math.ceil((p.until - d.ts) / 60)} phút</span>
-                      <button
-                        className="box"
-                        disabled={viewer && p.kind === "trust"}
-                        onClick={() => revoke(p)}
-                      >
-                        Gỡ
-                      </button>
-                    </div>
-                  ))}
-                  {!d.policies.length && (
-                    <Empty text="Chưa có chính sách nào" />
-                  )}
-                </section>
-              )}
-              {tab === 5 && !demo && (
+              {tab === "stats" &&
+                (view === "traffic" ? (
+                  <Traffic d={d} light={light} />
+                ) : (
+                  <Security d={d} label={label} />
+                ))}
+              {tab === "events" && <Events d={d} key={mode} detail={detail} />}
+              {tab === "sites" && (
                 <Websites
-                  {...{ change, viewer, busy, reload }}
-                  counts={d.sites}
+                  {...common}
                   open={(name) => {
                     setSite(name);
-                    jump(1);
+                    range(1440);
+                    jump("stats");
                   }}
                 />
               )}
-              {tab === 8 &&
-                (demo ? (
-                  <section className="panel body">
-                    <h2>Luật tùy chỉnh</h2>
-                    <p>Chuyển sang Thực tế để thêm và sửa luật.</p>
-                  </section>
-                ) : (
-                  <Rules {...{ change, viewer, busy, reload }} />
-                ))}
-              {tab === 5 && demo && (
-                <section className="panel body">
-                  <h2>Website ghi nhận trong nhật ký</h2>
-                  <p>
-                    Ba tên miền ví dụ. Chuyển sang Thực tế để thêm website.
-                  </p>
-                  {d.domains
-                    .filter((s) => !site || site === s)
-                    .map((s) => (
-                      <button
-                        className="record"
-                        key={s}
-                        onClick={() => {
-                          setSite(s);
-                          jump(1);
-                        }}
-                      >
-                        <Globe2 />
-                        <b>{s}</b>
-                        <div className="spacer" />
-                        {number(d.sites[s] || 0)} sự kiện
-                        <ArrowUpRight />
-                      </button>
-                    ))}
-                </section>
+              {tab === "attacks" && (
+                <Attacks
+                  {...common}
+                  minutes={minutes}
+                  site={site}
+                  config={d.config}
+                  detail={detail}
+                />
               )}
-              {tab === 6 && (
+              {tab === "rules" && (
+                <>
+                  {!demo && <Rules {...common} />}
+                  <section className="panel">
+                    <div className="bar">
+                      <h2>IP và tài khoản</h2>
+                      <div className="spacer" />
+                      <button
+                        className="primary"
+                        disabled={viewer}
+                        onClick={() => policy({ kind: "ip", target: "" })}
+                      >
+                        <Plus />
+                        Thêm IP, tài khoản
+                      </button>
+                    </div>
+                    <p className="hint">
+                      {demo
+                        ? "Chỉ đổi các dòng sự kiện mẫu, không tác động gateway thật."
+                        : "IP bị chặn ngay tại gateway, tài khoản bị khóa khi đăng nhập ứng dụng. IP tin cậy không bị chặn tự động."}
+                    </p>
+                    <div className="scroll">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Loại</th>
+                            <th>Đối tượng</th>
+                            <th>Lý do</th>
+                            <th>Người đặt</th>
+                            <th>Còn lại</th>
+                            <th />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {d.policies.map((p) => (
+                            <tr key={p.id}>
+                              <td>
+                                <span
+                                  className={
+                                    "tag " +
+                                    (p.kind === "trust" ? "allow" : "block")
+                                  }
+                                >
+                                  {kinds[p.kind]}
+                                </span>
+                              </td>
+                              <td>
+                                <code>{p.target}</code>
+                              </td>
+                              <td className="wrap">{p.reason}</td>
+                              <td>{p.actor}</td>
+                              <td>{Math.ceil((p.until - d.ts) / 60)} phút</td>
+                              <td>
+                                <button
+                                  className="link"
+                                  disabled={viewer && p.kind === "trust"}
+                                  onClick={() => revoke(p)}
+                                >
+                                  Gỡ
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {!d.policies.length && (
+                      <Empty text="Chưa có IP hay tài khoản nào" />
+                    )}
+                  </section>
+                </>
+              )}
+              {tab === "flood" && (
+                <Flood
+                  {...common}
+                  config={d.config}
+                  policies={d.policies}
+                  now={d.ts}
+                />
+              )}
+              {tab === "bots" && <Bots {...common} config={d.config} />}
+              {tab === "behaviour" && (
+                <Behaviour {...common} config={d.config} items={d.items} />
+              )}
+              {tab === "audit" && (
                 <section className="panel body">
-                  <h2>Hoạt động quản trị</h2>
+                  <h2>Thao tác quản trị</h2>
                   {d.audit.map((a) => (
                     <div className="record" key={a.id}>
                       <BookOpen />
                       <div>
                         {a.detail}
                         <small>
-                          {new Date(a.ts * 1000).toLocaleString("vi-VN")} ·{" "}
-                          {a.actor}
+                          {stamp(a.ts)} · {a.actor}
                         </small>
                       </div>
                     </div>
                   ))}
-                  {!d.audit.length && (
-                    <Empty text="Chưa có thao tác nào trong chế độ này" />
-                  )}
+                  {!d.audit.length && <Empty text="Chưa có thao tác nào" />}
                 </section>
               )}
-              {tab === 7 && (
+              {tab === "settings" && (
                 <div className="settings">
-                  <section className="panel body">
-                    <h2>Bộ luật thực tế</h2>
-                    <p>
-                      {demo
-                        ? "Chuyển sang Thực tế để chỉnh bộ luật."
-                        : "Chặn tự động áp dụng cho IP chưa được tin cậy, trừ địa chỉ loopback. Thời hạn bắt đầu từ 15 phút, tăng gấp đôi khi tái phạm, tối đa 24 giờ. Khóa tài khoản tự động không ảnh hưởng tới IP quen thuộc của chủ tài khoản."}
-                    </p>
-                    <form
-                      key={mode}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const f = new FormData(e.currentTarget);
-                        change("config", "PUT", {
-                          threshold: +String(f.get("threshold")),
-                          limit: +String(f.get("limit")),
-                          automatic: f.has("automatic"),
-                          ceiling: +String(f.get("ceiling")),
-                          disabled: builtin
-                            .map(([k]) => k)
-                            .filter((k) => !f.has("rule-" + k)),
-                        });
-                      }}
-                    >
-                      <fieldset disabled={viewer || demo || busy}>
-                        <label>
-                          Số lần xác thực lỗi trong 10 phút
-                          <input
-                            name="threshold"
-                            type="number"
-                            required
-                            min="2"
-                            max="50"
-                            defaultValue={d.config.threshold}
-                          />
-                        </label>
-                        <label>
-                          Giới hạn sự kiện mỗi IP / phút
-                          <input
-                            name="limit"
-                            type="number"
-                            required
-                            min="10"
-                            max="10000"
-                            defaultValue={d.config.limit}
-                          />
-                        </label>
-                        <p>
-                          Một trang thật tải nhiều tệp cùng lúc. Nên đặt từ 300
-                          trước khi bật chặn tự động.
-                        </p>
-                        <label>
-                          Trần cứng mỗi IP / phút, vượt là chặn ngay
-                          <input
-                            name="ceiling"
-                            type="number"
-                            required
-                            min="60"
-                            max="100000"
-                            defaultValue={d.config.ceiling}
-                          />
-                        </label>
-                        <label className="check">
-                          <input
-                            type="checkbox"
-                            name="automatic"
-                            defaultChecked={d.config.automatic}
-                          />{" "}
-                          Tự động chặn IP và khóa tạm tài khoản
-                        </label>
-                        <h2>Luật có sẵn</h2>
-                        <p>
-                          Bỏ chọn để tắt chặn tự động của luật đó. IP quen thuộc
-                          của tổ chức được nhân đôi ngưỡng đếm.
-                        </p>
-                        {builtin.map(([key, name, detail]) => (
-                          <label className="check toggle-rule" key={key}>
-                            <input
-                              type="checkbox"
-                              name={"rule-" + key}
-                              defaultChecked={!d.config.disabled.includes(key)}
-                            />
-                            <span>
-                              {name}
-                              <small>{detail(d.config)}</small>
-                            </span>
-                          </label>
-                        ))}
-                        <button className="primary">
-                          <Check />
-                          Lưu thay đổi
-                        </button>
-                      </fieldset>
-                    </form>
-                  </section>
                   <section className="panel body">
                     <h2>Trạng thái dịch vụ</h2>
                     {[
-                      ["Gateway", status],
-                      ["Cơ sở dữ liệu", d.database],
-                      ...Object.entries(d.channels).map(([k, v]) => [
-                        k,
-                        v ? "Đã cấu hình" : "Chưa cấu hình",
-                      ]),
-                    ].map(([k, v]) => (
+                      ["Gateway", status, d.gateway],
+                      ["Cơ sở dữ liệu", d.database, true],
+                      [
+                        "Định vị IP",
+                        d.located ? "Đã cài dữ liệu" : "Chưa cài dữ liệu",
+                        d.located,
+                      ],
+                    ].map(([k, v, ok]) => (
+                      <div className="record" key={String(k)}>
+                        <Server />
+                        {k}
+                        <div className="spacer" />
+                        <span className={ok ? "good" : "warn"}>{v}</span>
+                      </div>
+                    ))}
+                    {d.located && (
+                      <p>
+                        This product includes GeoLite2 data created by MaxMind,
+                        available from maxmind.com.
+                      </p>
+                    )}
+                  </section>
+                  <section className="panel body">
+                    <h2>Kênh cảnh báo</h2>
+                    {Object.entries(d.channels).map(([k, v]) => (
                       <div className="record" key={k}>
                         <Server />
                         {k}
                         <div className="spacer" />
-                        {v}
+                        <span className={v ? "good" : ""}>
+                          {v ? "Đã cấu hình" : "Chưa cấu hình"}
+                        </span>
                       </div>
                     ))}
                     <p>
-                      Cấu hình kênh cảnh báo bằng biến môi trường khi khởi động.
+                      Đặt kênh cảnh báo bằng biến môi trường khi khởi động máy
+                      chủ.
                     </p>
                   </section>
                 </div>
@@ -1120,133 +950,99 @@ function App({ who, out }: { who: User; out: () => void }) {
           )}
         </div>
       </main>
-      {(event || form || remove) && (
-        <div className="modal" onClick={close}>
-          <section
-            role="dialog"
-            aria-modal="true"
-            className="panel body"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="row">
-              <h2>
-                {event
-                  ? "Chi tiết sự kiện"
-                  : form
-                    ? "Thêm chính sách"
-                    : "Gỡ chính sách"}
-              </h2>
-              <button title="Đóng" onClick={close}>
-                <X />
-              </button>
+      {event && (
+        <Dialog title="Chi tiết sự kiện" close={close}>
+          {[
+            ["Thời gian", stamp(event.ts)],
+            ["Nguồn", event.source + " · " + event.ip],
+            ["Vị trí", country(event.country)],
+            ["Tài khoản", event.user || "—"],
+            ["Tài nguyên", `${event.method} ${event.site} ${event.path}`],
+            ["Quyết định", names[actions.indexOf(event.action)]],
+            ["Lý do", event.reason],
+            ["Loại tấn công", event.signal ? label(event.signal) : "—"],
+            ["Rủi ro", event.risk + "/100"],
+            ["Isolation Forest", event.ml + "/100"],
+          ].map(([k, v]) => (
+            <div className="kv" key={k}>
+              <span>{k}</span>
+              <b>{v}</b>
             </div>
-            <p>{demo ? "Mô phỏng" : "Thực tế"}</p>
-            {event && (
-              <>
-                {[
-                  [
-                    "Thời gian",
-                    new Date(event.ts * 1000).toLocaleString("vi-VN"),
-                  ],
-                  ["Nguồn", event.source + " · " + event.ip],
-                  ["Vị trí", country(event.country)],
-                  ["Tài khoản", event.user || "—"],
-                  [
-                    "Tài nguyên",
-                    event.method + " " + event.site + " " + event.path,
-                  ],
-                  ["Quyết định", names[actions.indexOf(event.action)]],
-                  ["Lý do", event.reason],
-                  ["Mẫu tấn công", signals[event.signal || ""] || "—"],
-                  ["Rủi ro", event.risk + "/100"],
-                  ["Isolation Forest", event.ml + "/100"],
-                ].map(([k, v]) => (
-                  <div className="kv" key={k}>
-                    <span>{k}</span>
-                    <b>{v}</b>
-                  </div>
+          ))}
+          <button
+            className="primary"
+            disabled={viewer}
+            onClick={() => {
+              policy({ kind: "ip", target: event.ip });
+              detail(null);
+            }}
+          >
+            <LockKeyhole />
+            Chặn IP này
+          </button>
+        </Dialog>
+      )}
+      {form && (
+        <Dialog title="Thêm IP, tài khoản" close={close}>
+          <form onSubmit={submit}>
+            <label>
+              Loại
+              <select
+                name="kind"
+                value={form.kind}
+                onChange={(e) => policy({ kind: e.target.value, target: "" })}
+              >
+                {Object.entries(kinds).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
                 ))}
-                <button
-                  className="primary"
-                  disabled={viewer}
-                  onClick={() => {
-                    policy({ kind: "ip", target: event.ip });
-                    detail(null);
-                  }}
-                >
-                  <LockKeyhole />
-                  Tạo chính sách
-                </button>
-              </>
-            )}
-            {form && (
-              <form onSubmit={submit}>
-                <label>
-                  Loại chính sách
-                  <select
-                    name="kind"
-                    value={form.kind}
-                    onChange={(e) =>
-                      policy({ kind: e.target.value, target: "" })
-                    }
-                  >
-                    {Object.entries(kinds).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  {form.kind === "account" ? "Tên tài khoản" : "Địa chỉ IP"}
-                  <input
-                    required
-                    maxLength={80}
-                    name="target"
-                    value={form.target}
-                    onChange={(e) =>
-                      policy({ ...form, target: e.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  Thời hạn (phút)
-                  <input
-                    name="minutes"
-                    type="number"
-                    defaultValue={15}
-                    min={1}
-                    max={1440}
-                    required
-                  />
-                </label>
-                <label>
-                  Lý do
-                  <input name="reason" minLength={2} maxLength={120} required />
-                </label>
-                <button className="primary" disabled={busy}>
-                  Áp dụng
-                </button>
-              </form>
-            )}
-            {remove && (
-              <>
-                <p>
-                  {kinds[remove.kind]} · {remove.target} · {remove.reason}
-                </p>
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    change("policies/" + mode + "/" + remove.id, "DELETE")
-                  }
-                >
-                  Xác nhận gỡ
-                </button>
-              </>
-            )}
-          </section>
-        </div>
+              </select>
+            </label>
+            <label>
+              {form.kind === "account" ? "Tên tài khoản" : "Địa chỉ IP"}
+              <input
+                required
+                maxLength={80}
+                name="target"
+                value={form.target}
+                onChange={(e) => policy({ ...form, target: e.target.value })}
+              />
+            </label>
+            <label>
+              Thời hạn (phút)
+              <input
+                name="minutes"
+                type="number"
+                defaultValue={15}
+                min={1}
+                max={1440}
+                required
+              />
+            </label>
+            <label>
+              Lý do
+              <input name="reason" minLength={2} maxLength={120} required />
+            </label>
+            <button className="primary" disabled={busy}>
+              Áp dụng
+            </button>
+          </form>
+        </Dialog>
+      )}
+      {remove && (
+        <Dialog title="Gỡ khỏi danh sách" close={close}>
+          <p>
+            {kinds[remove.kind]} · {remove.target} · {remove.reason}
+          </p>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => change(`policies/${mode}/${remove.id}`, "DELETE")}
+          >
+            Xác nhận gỡ
+          </button>
+        </Dialog>
       )}
       {message && (
         <div className="toast" role="status">
@@ -1255,8 +1051,5 @@ function App({ who, out }: { who: User; out: () => void }) {
       )}
     </div>
   );
-}
-function Layers() {
-  return <Server size={16} />;
 }
 createRoot(document.getElementById("root")!).render(<LoginGate />);

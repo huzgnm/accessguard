@@ -1,6 +1,6 @@
 # Kết quả đánh giá
 
-[Tiếng Việt](../README.vi.md) · [Bộ luật](reference.md#rules-and-scoring)
+[Tiếng Việt](../README.md) · [Bộ luật](reference.md#rules-and-scoring)
 
 Số liệu đo ngày 23/12/2026 trên Apple M4, Python 3.13, bằng nhật ký giả lập. Kết quả trên hệ thống thật có thể khác.
 

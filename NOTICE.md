@@ -12,6 +12,7 @@ The [build recipe](gateway/prepare.py) records the revision, checks the source a
 
 ## Dashboard and dependencies
 
+- Location data is not included. An installation that uses `geo.tsv` built from GeoLite2 must show: This product includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com.
 - [world-atlas](https://github.com/topojson/world-atlas) provides map data derived from Natural Earth. See the [world-atlas notice](notices/world-atlas.txt).
 - [Inter](https://rsms.me/inter/) is distributed under the [SIL Open Font License 1.1](notices/inter.txt).
 - The dashboard uses React, Lucide, D3 Geo and TopoJSON. The [npm lockfile](dashboard/package-lock.json) lists installed packages and versions.
