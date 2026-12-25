@@ -43,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
         <title>Cổng nhân viên · Northwind Lab</title><style>*{box-sizing:border-box}body{margin:0;background:#f1f5fa;color:#162741;font:15px system-ui}
         header{background:#102336;color:white;padding:22px 6%;font-weight:650}header span{float:right;color:#65e5c2}main{margin:8vh auto;width:min(92%,640px);border-radius:18px;padding:34px;background:#fff;box-shadow:0 12px 40px #1023360c}
         input,button{font:inherit;padding:12px;border-radius:8px;border:1px solid #bbcadd}input{display:block;width:100%;margin:8px 0 20px}button{background:#006958;color:white;border:0;cursor:pointer}p{color:#506783;line-height:1.6}small{color:#087461;font-weight:650;letter-spacing:1px}li{padding:14px 0;border-bottom:1px solid #dee6ee}h1{letter-spacing:-1px}a{color:#066a63}</style>
-        <header>Northwind Lab <span>KEMShield</span></header><main>"""
+        <header>Northwind Lab <span>AccessGuard</span></header><main>"""
             + content
             + "</main></html>"
         )

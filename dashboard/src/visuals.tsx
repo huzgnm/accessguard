@@ -593,7 +593,7 @@ export function NetworkFlow({
           className="earth"
           viewBox="0 0 800 290"
           role="img"
-          aria-label="Trình duyệt qua SSH tới KEMShield và cổng nhân viên"
+          aria-label="Trình duyệt qua SSH tới AccessGuard và cổng nhân viên"
         >
           <defs>
             <pattern
@@ -673,7 +673,7 @@ export function NetworkFlow({
               </g>
             );
           })}
-          {["Trình duyệt", "KEMShield", "Cổng nhân viên"].map((n, i) => {
+          {["Trình duyệt", "AccessGuard", "Cổng nhân viên"].map((n, i) => {
             const col =
               i === 0
                 ? "#5cbaff"

@@ -18,6 +18,7 @@ from accessguard import main as m
 from accessguard.parsers.logs import expand, parse
 from accessguard.parsers.tail import Tail
 from accessguard.schema import Entry
+from accessguard.detection.engine import Engine
 from accessguard.detection.signatures import inspect
 from accessguard import auth
 from accessguard.db import EDGE, meta, engine, prepare, rules, settings
@@ -233,10 +234,16 @@ def allowed(client, ip, user=""):
     ).json()["allow"]
 
 
-def test_single_mistake_is_not_high_risk(client):
-    send(client, login("192.0.2.30", decision="block"))
-    item = client.get("/api/overview?mode=live").json()["items"][0]
-    assert item["risk"] < 50 and item["reason"] == "Xác thực thất bại"
+def test_single_mistake_is_not_high_risk():
+    """The clock is fixed, because the model treats nights as unusual."""
+    monday = 1765155600  # 2025-12-08 08:00 in Vietnam
+    for ts, risk, reason in (
+        (monday, 28, "Xác thực thất bại"),
+        (monday + 15 * 3600, 50, "Hành vi bất thường"),
+    ):
+        entry = Entry(**login("192.0.2.30", decision="block"), ts=ts)
+        found = Engine().process([entry])[0]
+        assert (found.risk, found.reason, found.bans) == (risk, reason, [])
 
 
 def test_owner_survives_a_deliberate_lockout(client):

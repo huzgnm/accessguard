@@ -1,5 +1,5 @@
 [Unit]
-Description=KEMShield balooProxy gateway
+Description=AccessGuard balooProxy gateway
 After=network.target kemshield-link.service kemshield-api.service
 Wants=kemshield-link.service kemshield-api.service
 [Service]

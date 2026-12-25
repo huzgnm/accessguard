@@ -25,7 +25,7 @@ passwords = {
     "KEM_AGENT_TOKEN=" + secrets.token_urlsafe(40) + "\n"
 )
 (directory / "access.txt").write_text(
-    "KEMShield • Staging riêng qua SSH\n\nDashboard http://127.0.0.1:18765\n"
+    "AccessGuard • Staging riêng qua SSH\n\nDashboard http://127.0.0.1:18765\n"
     + "admin     "
     + passwords["admin"]
     + "\nviewer    "

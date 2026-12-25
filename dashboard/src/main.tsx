@@ -369,7 +369,7 @@ function LoginGate() {
           <img src="/shield.svg" />
           <div>
             <strong>
-              KEM<span>Shield</span>
+              Access<span>Guard</span>
             </strong>
             <small>L7 ANTI-DDoS PROXY</small>
           </div>
@@ -619,7 +619,7 @@ function App({ who, out }: { who: User; out: () => void }) {
           <img src="/shield.svg" />
           <div>
             <strong>
-              KEM<span>Shield</span>
+              Access<span>Guard</span>
             </strong>
             <small>L7 ANTI-DDoS PROXY</small>
           </div>
@@ -676,7 +676,7 @@ function App({ who, out }: { who: User; out: () => void }) {
           </button>
           <div className="breadcrumb">
             <Layers />
-            KEMShield <ChevronRight />
+            AccessGuard <ChevronRight />
             <strong>{nav[tab]}</strong>
           </div>
           <div className="spacer" />

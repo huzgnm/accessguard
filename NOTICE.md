@@ -1,12 +1,12 @@
-# KEMShield notices
+# AccessGuard notices
 
-KEMShield is distributed under the GNU General Public License, version 3 (GPL-3.0-only). The full license is in [LICENSE](LICENSE).
+AccessGuard is distributed under the GNU General Public License, version 3 (GPL-3.0-only). The full license is in [LICENSE](LICENSE).
 
 ## Gateway
 
 The build uses [41Baloo/balooProxy](https://github.com/41Baloo/balooProxy) at commit [4d4f12823075ddf92df3432ea39917bbfd2d5354](https://github.com/41Baloo/balooProxy/tree/4d4f12823075ddf92df3432ea39917bbfd2d5354). The [upstream license](https://github.com/41Baloo/balooProxy/blob/4d4f12823075ddf92df3432ea39917bbfd2d5354/LICENSE) is included here unchanged. Credit for the original proxy and its challenge mechanisms belongs to the balooProxy authors.
 
-On 14 December 2026, KEMShield adapted the gateway to bind to loopback, use local fingerprint data, operate without the interactive console, load a policy snapshot and report request decisions. The upstream credits route remains available at `/_bProxy/credits`.
+On 14 December 2026, AccessGuard adapted the gateway to bind to loopback, use local fingerprint data, operate without the interactive console, load a policy snapshot and report request decisions. The upstream credits route remains available at `/_bProxy/credits`.
 
 The [build recipe](gateway/prepare.py) records the revision, checks the source archive and applies the modifications. The [request hook](gateway/kem.go) is part of this repository. The source package excludes downloaded build trees and executables.
 

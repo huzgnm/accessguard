@@ -1,4 +1,4 @@
-# Contributing to KEMShield
+# Contributing to AccessGuard
 
 Start with the [local lab](README.md#quick-start). Use synthetic events, a disposable database and a checkout with no staging credentials. The dashboard text is in Vietnamese. When changing setup or user-facing behavior, update both [README.md](README.md) and [README.vi.md](README.vi.md).
 

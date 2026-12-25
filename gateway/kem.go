@@ -1,4 +1,4 @@
-// KEMShield lab integration, 2026-12-14. GPL-3.0.
+// AccessGuard lab integration, 2026-12-14. GPL-3.0.
 // Receive a snapshot of local decisions and emit one sanitized event per request.
 package server
 
@@ -156,7 +156,7 @@ func observe(w http.ResponseWriter, r *http.Request) {
 	}()
 	if until > time.Now().Unix() {
 		action = "block"
-		http.Error(w, "KEMShield: access restricted", http.StatusForbidden)
+		http.Error(w, "AccessGuard: access restricted", http.StatusForbidden)
 		return
 	}
 	for _, name := range []string{"X-Real-IP", "Proxy-Real-IP", "X-Forwarded-For", "Proxy-Tls-Fp", "Proxy-Tls-Name", "Forwarded"} {

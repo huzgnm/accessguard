@@ -34,7 +34,7 @@ def notify(message):
                 mail = EmailMessage()
                 mail["From"] = env["SMTP_USER"]
                 mail["To"] = env["ALERT_TO"]
-                mail["Subject"] = "KEMShield • Cảnh báo"
+                mail["Subject"] = "AccessGuard • Cảnh báo"
                 mail.set_content(message)
                 with smtplib.SMTP_SSL(
                     env["SMTP_HOST"],

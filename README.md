@@ -1,10 +1,10 @@
-# KEMShield
+# AccessGuard
 
 [Tiếng Việt](README.vi.md) · [Configuration and API](docs/reference.md) · [Evaluation (Vietnamese)](docs/evaluation.md) · [Private staging](docs/staging.md) · [Contributing](CONTRIBUTING.md)
 
-KEMShield is a Layer 7 reverse proxy and access monitoring lab. It pairs the HTTP challenge and rate limiting features of [balooProxy](https://github.com/41Baloo/balooProxy) with a dashboard that shows what the proxy forwarded, what the application accepted, and which policy was in effect.
+AccessGuard is a Layer 7 reverse proxy and access monitoring lab. It pairs the HTTP challenge and rate limiting features of [balooProxy](https://github.com/41Baloo/balooProxy) with a dashboard that shows what the proxy forwarded, what the application accepted, and which policy was in effect.
 
-For example, a sign-in can appear twice in the event log. An `allow` from the proxy means the request reached the forwarding step. A subsequent `401` from the application means authentication failed. KEMShield keeps both records so you can investigate the request and change the relevant policy.
+For example, a sign-in can appear twice in the event log. An `allow` from the proxy means the request reached the forwarding step. A subsequent `401` from the application means authentication failed. AccessGuard keeps both records so you can investigate the request and change the relevant policy.
 
 The project is intended for local evaluation and private staging. The supplied gateway serves `localhost` only. Detection and false positive rates are [measured on simulated logs](docs/evaluation.md). DDoS mitigation capacity has yet to be measured.
 
@@ -128,4 +128,4 @@ The test checks desktop and mobile layouts, navigation, event search and the cre
 
 ## License
 
-KEMShield is distributed under the [GNU General Public License, version 3](LICENSE). See [NOTICE.md](NOTICE.md) for the upstream revision, modifications and third-party credits.
+AccessGuard is distributed under the [GNU General Public License, version 3](LICENSE). See [NOTICE.md](NOTICE.md) for the upstream revision, modifications and third-party credits.

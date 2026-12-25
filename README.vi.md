@@ -1,8 +1,8 @@
-# KEMShield
+# AccessGuard
 
 [English](README.md) · [Cấu hình và API](docs/reference.md) · [Kết quả đánh giá](docs/evaluation.md) · [Triển khai thử nghiệm](docs/staging.md) · [Đóng góp mã nguồn](CONTRIBUTING.md)
 
-KEMShield là dự án reverse proxy tầng ứng dụng (L7) và giám sát truy cập. Dự án dùng [balooProxy](https://github.com/41Baloo/balooProxy) để xác minh yêu cầu HTTP và giới hạn tần suất. Bảng quản trị tập hợp quyết định của proxy, kết quả xác thực của ứng dụng và lịch sử thay đổi chính sách.
+AccessGuard là dự án reverse proxy tầng ứng dụng (L7) và giám sát truy cập. Dự án dùng [balooProxy](https://github.com/41Baloo/balooProxy) để xác minh yêu cầu HTTP và giới hạn tần suất. Bảng quản trị tập hợp quyết định của proxy, kết quả xác thực của ứng dụng và lịch sử thay đổi chính sách.
 
 Ví dụ, một lần đăng nhập có thể tạo hai dòng nhật ký. Proxy ghi `allow` khi chuyển tiếp yêu cầu. Ứng dụng ghi `401` nếu thông tin đăng nhập sai. Xem cả hai dòng giúp người vận hành xác định yêu cầu đã đi đến đâu và cần điều chỉnh chính sách ở lớp nào.
 
@@ -45,7 +45,7 @@ Nhấn `Ctrl+C` tại cửa sổ đầu để dừng API, gateway và ứng dụ
 
 Gateway ghi quyết định vào `.runtime/edge/traffic.jsonl`. Dịch vụ FastAPI đọc từng dòng đã ghi xong, tính điểm rủi ro và lưu kết quả vào SQLite. Dịch vụ này cũng ghi danh sách IP đang bị chặn vào `.runtime/edge/policy.json`. Gateway đọc lại tệp khoảng một lần mỗi giây. Khi thay đổi chính sách, người vận hành không cần khởi động lại gateway.
 
-[Kịch bản dựng gateway](gateway/prepare.py) kiểm tra mã SHA-256 của [balooProxy tại phiên bản 4d4f128](https://github.com/41Baloo/balooProxy/tree/4d4f12823075ddf92df3432ea39917bbfd2d5354), áp dụng các thay đổi của KEMShield rồi biên dịch cùng [phần tích hợp viết bằng Go](gateway/kem.go). Mã nguồn tải về và tệp thực thi nằm trong `.runtime/`.
+[Kịch bản dựng gateway](gateway/prepare.py) kiểm tra mã SHA-256 của [balooProxy tại phiên bản 4d4f128](https://github.com/41Baloo/balooProxy/tree/4d4f12823075ddf92df3432ea39917bbfd2d5354), áp dụng các thay đổi của AccessGuard rồi biên dịch cùng [phần tích hợp viết bằng Go](gateway/kem.go). Mã nguồn tải về và tệp thực thi nằm trong `.runtime/`.
 
 ## Đọc số liệu
 
@@ -130,4 +130,4 @@ Bài kiểm tra bao gồm bố cục máy tính và điện thoại, điều hư
 
 ## Giấy phép
 
-KEMShield được phát hành theo [GNU General Public License phiên bản 3](LICENSE). Xem [NOTICE.md](NOTICE.md) để biết phiên bản mã nguồn gốc, những thay đổi của dự án và thông tin về các thành phần bên thứ ba.
+AccessGuard được phát hành theo [GNU General Public License phiên bản 3](LICENSE). Xem [NOTICE.md](NOTICE.md) để biết phiên bản mã nguồn gốc, những thay đổi của dự án và thông tin về các thành phần bên thứ ba.

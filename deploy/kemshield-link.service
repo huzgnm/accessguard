@@ -1,5 +1,5 @@
 [Unit]
-Description=KEMShield private origin transport
+Description=AccessGuard private origin transport
 Wants=network-online.target
 After=network-online.target
 [Service]

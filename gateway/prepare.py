@@ -39,7 +39,7 @@ def edit(file, changes):
             raise RuntimeError(f"Unsupported upstream version in {file}")
         text = text.replace(old, new)
     file.write_text(
-        "// Modified for KEMShield lab on 2026-12-14. See gateway/prepare.py.\n" + text
+        "// Modified for AccessGuard lab on 2026-12-14. See gateway/prepare.py.\n" + text
     )
 
 

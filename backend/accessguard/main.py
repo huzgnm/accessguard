@@ -172,7 +172,7 @@ def notify(key, message):
     if len(warned) > 5000:
         warned.clear()
     warned[key] = now()
-    pool.submit(alerts.notify, "KEMShield · " + message)
+    pool.submit(alerts.notify, "AccessGuard · " + message)
 
 
 def store(c, key, value):
@@ -360,7 +360,7 @@ async def lifespan(app):
 
 
 app = FastAPI(
-    title="KEMShield",
+    title="AccessGuard",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,

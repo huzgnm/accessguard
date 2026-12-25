@@ -1,5 +1,5 @@
 [Unit]
-Description=KEMShield employee staging portal
+Description=AccessGuard employee staging portal
 After=network.target
 [Service]
 User=kemportal

@@ -88,7 +88,7 @@ def main():
         time.sleep(0.25)
     else:
         raise SystemExit("Proxy chưa sẵn sàng.")
-    print("KEMShield • http://127.0.0.1:8765 • Ctrl+C để dừng", flush=True)
+    print("AccessGuard • http://127.0.0.1:8765 • Ctrl+C để dừng", flush=True)
     while True:
         check()
         time.sleep(1)

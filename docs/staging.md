@@ -31,6 +31,16 @@ The [provisioning helper](../scripts/provision.py) creates local profiles, an ag
 
 The optional [upload helper](../scripts/push-edge.sh) relies on an operator-supplied `.runtime/deploy/connect` command. The [tunnel helper](../scripts/tunnel.sh) expects a private console identity and a known-hosts file for the gateway. These files are specific to each installation and are excluded from Git. A clean clone has no access to a running installation.
 
+## Public console
+
+The console can also be opened over HTTPS on port 9443 without a tunnel. [console-nginx.conf](../deploy/console-nginx.conf) is an nginx template for this. The API stays on loopback and the employee portal stays private.
+
+1. Create a certificate and key at `/etc/kemshield/console.crt` and `/etc/kemshield/console.key`. Browsers warn about a self-signed certificate.
+2. Add `KEM_ALLOWED_HOSTS=<address>` and `KEM_SECURE_COOKIE=1` to the private `agent.env`, then run the upload helper.
+3. Replace `CONSOLE_HOST` in a private copy of the template, install it, run `nginx -t`, reload nginx and open TCP port 9443 in the host firewall.
+
+The proxy returns 404 for `/api/agent/`, sets the client address itself and limits sign-in attempts per address. Anyone can reach the sign-in page, so use long random passwords. Close the port when the demonstration is over.
+
 ## Roles and verification
 
 | Account | Scope |
