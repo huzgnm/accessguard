@@ -20,10 +20,10 @@ def warm(engine, entries):
     return bans
 
 
-def accessguard(train, test, use_model=True):
+def accessguard(train, test, use_model=True, bans=None):
     engine = Engine(use_model=use_model)
     warm(engine, train)
-    bans, locks, alerts = Bans(), {}, set()
+    bans, locks, alerts = bans or Bans(), {}, set()
     for i in range(0, len(test), 200):
         batch = test[i : i + 200]
         for e, v in zip(batch, engine.process(batch)):

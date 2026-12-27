@@ -36,6 +36,8 @@ Hai hệ thống đọc cùng các tệp nhật ký. [Fail2ban 1.1.0](https://gi
 
 Recall theo đơn vị IP của Fail2ban rất thấp vì hai loại tấn công phân tán chiếm phần lớn số IP, mỗi IP chỉ thử vài lần. Nên đọc cùng cột kịch bản, nơi mỗi loại tấn công có trọng số như nhau. Fail2ban có thể viết thêm bộ lọc cho SQL Injection hoặc tần suất. Phép so sánh này chỉ dùng các jail nêu trên.
 
+Để xem trực tiếp trong terminal: `python evaluation/demo.py`, chọn 96 lần tấn công, đủ 480 lần, hoặc một bộ dữ liệu mới ngẫu nhiên.
+
 ## Theo loại tấn công
 
 | Kịch bản (40 lượt mỗi loại) | Hệ thống phát hiện | Chặn trong 30 giây | Lâu nhất | Fail2ban phát hiện |
