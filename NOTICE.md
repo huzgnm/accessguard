@@ -4,11 +4,18 @@ AccessGuard is distributed under the GNU General Public License, version 3 (GPL-
 
 ## Gateway
 
-The build uses [41Baloo/balooProxy](https://github.com/41Baloo/balooProxy) at commit [4d4f12823075ddf92df3432ea39917bbfd2d5354](https://github.com/41Baloo/balooProxy/tree/4d4f12823075ddf92df3432ea39917bbfd2d5354). The [upstream license](https://github.com/41Baloo/balooProxy/blob/4d4f12823075ddf92df3432ea39917bbfd2d5354/LICENSE) is included here unchanged. Credit for the original proxy and its challenge mechanisms belongs to the balooProxy authors.
+The gateway is a modified version of [41Baloo/balooProxy](https://github.com/41Baloo/balooProxy), licensed under GPL-3.0. Credit for the original proxy, its TLS and bot fingerprinting and its browser challenges belongs to 41Baloo and the balooProxy contributors.
 
-On 14 December 2026, AccessGuard adapted the gateway to bind to loopback, use local fingerprint data, operate without the interactive console, load a policy snapshot and report request decisions. The upstream credits route remains available at `/_bProxy/credits`.
+[gateway/balooProxy](gateway/balooProxy/) holds the source at revision [4d4f12823075ddf92df3432ea39917bbfd2d5354](https://github.com/41Baloo/balooProxy/tree/4d4f12823075ddf92df3432ea39917bbfd2d5354) with its own [license](gateway/balooProxy/LICENSE) and [README](gateway/balooProxy/README.md). The unmodified source was imported in one commit and AccessGuard's changes were committed after it. The prebuilt binary `oryxBuildBinary` and the sample TLS key and certificate were left out.
 
-The [build recipe](gateway/prepare.py) records the revision, checks the source archive and applies the modifications. The [request hook](gateway/kem.go) is part of this repository. The source package excludes downloaded build trees and executables.
+Changed files, first modified on 14 December 2026:
+
+- `core/server/serve.go`: listens on loopback only, calls the AccessGuard request hook and requires TLS 1.2 or later with certificate checks.
+- `core/server/middleware.go`: reports each decision, reads IPv6 addresses correctly, and takes the check level and limits from AccessGuard.
+- `core/server/monitor.go`: runs without the interactive console.
+- `core/config/init.go` and `core/config/generate.go`: use local fingerprint files and skip the online version check.
+
+Added by AccessGuard: [kem.go](gateway/kem.go), [shield.go](gateway/shield.go), [sites.go](gateway/sites.go) and the pattern files in [backend/accessguard/detection](backend/accessguard/detection/). [prepare.py](gateway/prepare.py) copies them next to the balooProxy source and builds the program. The upstream credits page remains available at `/_bProxy/credits`.
 
 ## Dashboard and dependencies
 

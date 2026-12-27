@@ -2,7 +2,7 @@
 # Run the gateway tests inside the prepared balooProxy sources.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-src=$(echo "$root"/.runtime/gateway-build/balooProxy-*/core/server)
+src="$root/.runtime/gateway-build/balooProxy/core/server"
 cp "$root"/gateway/*.go "$src/"
 cp "$root"/backend/accessguard/detection/{signatures,attacks}.json "$src/"
 trap 'rm -f "$src"/*_test.go' EXIT

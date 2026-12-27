@@ -52,7 +52,7 @@ The first returns the sample page. The second returns 403 and appears under **Tá
 
 The gateway checks blocked addresses, custom rules, attack modules, rate limits and the browser check, in that order. It writes decisions to `traffic.jsonl`. The API imports them and writes `policy.json` and `sites.json`, which the gateway reads about once per second. A change on the dashboard needs no restart.
 
-The [gateway build](gateway/prepare.py) checks the SHA-256 digest of [balooProxy at revision 4d4f128](https://github.com/41Baloo/balooProxy/tree/4d4f12823075ddf92df3432ea39917bbfd2d5354), applies the local changes and compiles the Go integration.
+The gateway is built on [balooProxy](https://github.com/41Baloo/balooProxy) by 41Baloo (GPL-3.0). Its source is in [gateway/balooProxy](gateway/balooProxy/). AccessGuard adds [kem.go](gateway/kem.go), [shield.go](gateway/shield.go) and [sites.go](gateway/sites.go). See [what comes from balooProxy and what was added](NOTICE.md#gateway).
 
 ## Import an application event
 

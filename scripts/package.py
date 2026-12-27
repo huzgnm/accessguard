@@ -35,6 +35,7 @@ files = [
     ".github/workflows/ci.yml",
     "LICENSE",
     "NOTICE.md",
+    "gateway/balooProxy/LICENSE",
     ".gitignore",
     "backend/requirements.txt",
     "backend/requirements.lock",
@@ -55,6 +56,8 @@ for name in folders:
             and f.suffix
             in {
                 ".go",
+                ".mod",
+                ".sum",
                 ".py",
                 ".ts",
                 ".tsx",

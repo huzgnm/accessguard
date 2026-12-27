@@ -40,10 +40,23 @@ Gateway xét mỗi yêu cầu theo thứ tự: IP đang bị chặn, luật tùy
 
 | Thành phần | Công nghệ |
 | --- | --- |
-| [Gateway](gateway/) | Go, dựa trên [balooProxy](https://github.com/41Baloo/balooProxy) |
+| [Gateway](gateway/) | Go, phát triển từ [balooProxy](https://github.com/41Baloo/balooProxy) của 41Baloo |
 | [API và bộ phát hiện](backend/accessguard/) | Python, FastAPI, SQLAlchemy, scikit-learn |
 | [Bảng quản trị](dashboard/) | React, TypeScript, Vite |
 | Cơ sở dữ liệu | PostgreSQL 17 trên máy chủ, SQLite khi chạy trên máy cá nhân |
+
+## Phần kế thừa và phần tự phát triển
+
+Gateway không viết từ đầu mà phát triển tiếp từ [balooProxy](https://github.com/41Baloo/balooProxy), dự án mã nguồn mở của 41Baloo, giấy phép GPL-3.0. Mã gốc nằm trong [gateway/balooProxy](gateway/balooProxy/).
+
+| Kế thừa từ balooProxy | Phần thêm trong đồ án |
+| --- | --- |
+| Máy chủ proxy ngược, xử lý HTTPS | 17 nhóm mẫu tấn công và giới hạn tần suất theo IP ([shield.go](gateway/shield.go)) |
+| Xác minh trình duyệt bằng cookie, JavaScript, captcha | Quản lý nhiều website và luật tùy chỉnh ([sites.go](gateway/sites.go)) |
+| Nhận diện dấu vân tay TLS và bot | Chặn theo chính sách, gửi sự kiện về bộ phân tích ([kem.go](gateway/kem.go)) |
+| Bộ đếm yêu cầu và cấp độ chống tấn công | Bộ phát hiện bằng luật và Isolation Forest, API, bảng quản trị, agent, bộ dữ liệu đánh giá |
+
+Các dòng đã sửa trong mã gốc nằm ở một commit riêng, ngay sau commit đưa balooProxy vào. Chi tiết trong [NOTICE.md](NOTICE.md#gateway).
 
 ## Kết quả đo
 

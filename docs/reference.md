@@ -214,7 +214,6 @@ Each `series` row contains the interval start in Unix seconds followed by the co
 | Symptom | What to check |
 | --- | --- |
 | The launcher reports a busy port | Check the [four local listeners](../README.en.md#how-requests-flow). Stop an earlier lab with `Ctrl+C` before restarting |
-| Installation stops at the gateway checksum | Review the pinned revision and expected digest in [prepare.py](../gateway/prepare.py). Move a partial `.runtime/baloo.zip` aside and retry. Investigate any persistent mismatch before continuing |
 | curl reports a certificate or host error | Use `https://localhost:18443/` with `--cacert .runtime/edge/server.crt` from the same checkout. The development certificate is valid for 90 days. To rotate it, stop the lab, move the old key and certificate to private storage and run setup again |
 | Health is ready but live events are absent | Select **Thực tế**, clear site filters, confirm the time range and send the HTTPS request through the gateway. Check `.runtime/api.log`, `.runtime/edge.log` and `.runtime/origin.log` |
 | Agent returns 403 or 422 | Check the API and collector token match for 403. For 422 check field limits and timestamps. A batch larger than 1,000 returns 413 |

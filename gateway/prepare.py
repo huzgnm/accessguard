@@ -1,128 +1,16 @@
-"""Build the pinned lab edition without modifying an existing Baloo checkout."""
+"""Build the gateway from gateway/balooProxy and the AccessGuard files next to it."""
 
-import hashlib, json, os, secrets, shutil, subprocess, zipfile
+import json, os, secrets, shutil, subprocess
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 runtime = root / ".runtime"
 runtime.mkdir(mode=0o700, exist_ok=True)
 os.umask(0o077)
-rev = "4d4f12823075ddf92df3432ea39917bbfd2d5354"
-archive = runtime / "baloo.zip"
-if not archive.exists():
-    subprocess.run(
-        [
-            "curl",
-            "-fsSL",
-            f"https://codeload.github.com/41Baloo/balooProxy/zip/{rev}",
-            "-o",
-            str(archive),
-        ],
-        check=True,
-    )
-if (
-    hashlib.sha256(archive.read_bytes()).hexdigest()
-    != "b598c6b825986122721fceb00bacc2a5d9128688eac8a45c41db18efd2350975"
-):
-    raise SystemExit("Unexpected upstream archive. Check the revision and checksum.")
-work = runtime / "gateway-build"
-with zipfile.ZipFile(archive) as f:
-    f.extractall(work)
-src = work / ("balooProxy-" + rev)
-
-
-def edit(file, changes):
-    file = src / "core" / file
-    text = file.read_text()
-    for old, new in changes:
-        if old not in text:
-            raise RuntimeError(f"Unsupported upstream version in {file}")
-        text = text.replace(old, new)
-    file.write_text(
-        "// Modified for AccessGuard lab on 2026-12-14. See gateway/prepare.py.\n" + text
-    )
-
-
-edit(
-    "server/serve.go",
-    [
-        ('"' + ':80"', '"127.0.0.1:18081"'),
-        ('":443"', '"127.0.0.1:18443"'),
-        ("http.HandlerFunc(Middleware)", "http.HandlerFunc(observe)"),
-        ("defer pnc.PanicHndl()\n\n\tif domains", "defer pnc.PanicHndl()\n\tgo serveFront()\n\n\tif domains"),
-        ("InsecureSkipVerify: true", "MinVersion: tls.VersionTLS12"),
-        (
-            '"https://"+r.Host+r.URL.Path+r.URL.RawQuery',
-            '"https://localhost:18443"+r.URL.RequestURI()',
-        ),
-    ],
-)
-edit(
-    "server/monitor.go",
-    [("go commands()", "// No interactive console in the local lab.")],
-)
-edit(
-    "server/middleware.go",
-    [
-        (
-            "func Middleware(writer http.ResponseWriter, request *http.Request)",
-            "func middleware(writer http.ResponseWriter, request *http.Request, decision *string)",
-        ),
-        (
-            'SendResponse("Blocked by BalooProxy.',
-            '*decision = "block"\n writer.WriteHeader(http.StatusForbidden)\n SendResponse("Blocked by BalooProxy.',
-        ),
-        (
-            "domainSettings.DomainProxy.ServeHTTP(writer, request)",
-            '*decision = "allow"\n domainSettings.DomainProxy.ServeHTTP(writer, request)',
-        ),
-        ("Path:      request.RequestURI,", "Path:      request.URL.Path,"),
-        # Splitting at the first colon puts all IPv6 clients into a few shared counters.
-        (
-            'ip = strings.Split(request.RemoteAddr, ":")[0]',
-            "ip, _, _ = net.SplitHostPort(request.RemoteAddr)",
-        ),
-        # Behind nginx there is no TLS fingerprint. One shared empty value would make
-        # every visitor count towards the same limit.
-        (
-            "botFp = firewall.BotFingerprints[tlsFp]",
-            'botFp = firewall.BotFingerprints[tlsFp]\n if behindFront(request) { tlsFp, browser, botFp = "nginx", "nginx", "" }',
-        ),
-        (
-            "susLv := domainData.Stage",
-            "susLv := levelFor(request, domainData.Stage)",
-        ),
-        ("ipCount > proxy.IPRatelimit", "ipCount > ceiling()"),
-        # A request that was not challenged cannot fail a challenge.
-        (
-            "firewall.WindowAccessIpsCookie[proxy.Last10SecondTimestamp][ip]++",
-            "if susLv > 0 { firewall.WindowAccessIpsCookie[proxy.Last10SecondTimestamp][ip]++ }",
-        ),
-    ],
-)
-edit(
-    "config/init.go",
-    [
-        ('"goProxy/core/server"', ""),
-        (
-            "dProxy.Transport = &server.RoundTripper{}",
-            "dProxy.Transport = http.DefaultTransport",
-        ),
-        ("vcErr := VersionCheck()", "var vcErr error // pinned offline build"),
-        (
-            "https://raw.githubusercontent.com/41Baloo/balooProxy/main/global/fingerprints/",
-            "fingerprints/",
-        ),
-    ],
-)
-edit(
-    "config/generate.go",
-    [
-        ("resp, err := http.Get(url)", "resp, err := os.Open(url)"),
-        ("resp.Body", "resp"),
-        ('"net/http"', '"os"'),
-    ],
-)
+# A build uses the balooProxy source kept in this repository, plus the files below.
+src = runtime / "gateway-build/balooProxy"
+shutil.rmtree(src, ignore_errors=True)
+shutil.copytree(root / "gateway/balooProxy", src)
 for name in ("kem.go", "sites.go", "shield.go"):
     shutil.copy(root / "gateway" / name, src / "core/server" / name)
 for name in ("signatures.json", "attacks.json"):

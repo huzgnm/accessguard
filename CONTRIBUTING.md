@@ -6,7 +6,8 @@ Start with the [local lab](README.en.md#quick-start). Use synthetic events, a di
 
 | Path | Contents |
 | --- | --- |
-| [gateway](gateway/) | Upstream revision, build-time changes and the Go request hook |
+| [gateway](gateway/) | The Go request hook and the build script |
+| [gateway/balooProxy](gateway/balooProxy/) | balooProxy source by 41Baloo, with AccessGuard's changes committed on top |
 | [backend/accessguard](backend/accessguard/) | FastAPI routes, authentication, storage, rules, anomaly scoring and parsers |
 | [backend/tests](backend/tests/) | Isolated API, policy and parser tests |
 | [agent](agent/) | File collector, checkpoint handling and the nftables enforcer |
@@ -22,7 +23,7 @@ Run `sh scripts/setup.sh` once from the repository root. It creates `backend/.ve
 
 Start `python3 scripts/lab.py` and wait for the dashboard URL. To work on the UI, open another terminal and run `npm --prefix dashboard run dev`. The Vite server starts on `127.0.0.1:5173` by default and forwards `/api` requests to the local API. The dashboard served on port 8765 uses the last production build.
 
-Edit the Go files in [gateway](gateway/) or [gateway/prepare.py](gateway/prepare.py) for gateway changes. Attack patterns are in [attacks.json](backend/accessguard/detection/attacks.json). Stop the lab and run `python3 gateway/prepare.py` to rebuild. It keeps an existing configuration and certificate. Changes inside `.runtime/gateway-build/` are overwritten during preparation. When updating the upstream revision, review the source changes, the pinned digest, the patch operations and the notices together.
+Edit the Go files in [gateway](gateway/) for gateway changes. Change [gateway/balooProxy](gateway/balooProxy/) only where the proxy itself must behave differently. Attack patterns are in [attacks.json](backend/accessguard/detection/attacks.json). Stop the lab and run `python3 gateway/prepare.py` to rebuild. It keeps an existing configuration and certificate. Changes inside `.runtime/gateway-build/` are overwritten during preparation. To update balooProxy, import the new upstream source in its own commit, reapply the changes after it and update the notices.
 
 ## Verification
 
