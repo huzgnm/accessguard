@@ -38,6 +38,8 @@ Recall theo đơn vị IP của Fail2ban rất thấp vì hai loại tấn công
 
 Để xem trực tiếp trong terminal: `python evaluation/demo.py`, chọn 96 lần tấn công, đủ 480 lần, hoặc một bộ dữ liệu mới ngẫu nhiên.
 
+Để gửi truy cập thật qua gateway và xem trên trang quản trị: `python evaluation/visit.py <tên miền>`. Chỉ dùng với website của bạn.
+
 ## Theo loại tấn công
 
 | Kịch bản (40 lượt mỗi loại) | Hệ thống phát hiện | Chặn trong 30 giây | Lâu nhất | Fail2ban phát hiện |
