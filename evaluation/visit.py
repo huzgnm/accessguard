@@ -7,7 +7,8 @@ Only run this against a website you own. Samples are the ones in gateway/shield_
 and do nothing on a website that ignores them.
 """
 
-import argparse, http.client, json, random, ssl, tempfile, time
+import argparse, http.client, json, random, ssl, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from pathlib import Path
 from urllib.parse import quote
@@ -41,6 +42,7 @@ ATTACKS = [
     ("Mượn máy chủ vào mạng nội bộ", "GET", "/?url=http://169.254.169.254/latest/meta-data", "", "", ""),
     ("Chèn dòng vào phản hồi", "GET", "/?next=%0d%0aSet-Cookie:%20a=1", "", "", ""),
 ]  # fmt: skip
+PAGE_MARK = "Máy chủ demo"  # in the real demo page, missing from a challenge page
 QUICK = 7  # the gateway blocks an address after 10 attacks in 60 seconds
 VISITS = ["/", "/?trang=gioi-thieu", "/?q=giay+the+thao", "/?trang=lien-he", "/?q=ao+khoac&trang=2"]  # fmt: skip
 GREEN, RED, BOLD, DIM, END = "\033[32m", "\033[31m", "\033[1m", "\033[2m", "\033[0m"
@@ -67,7 +69,14 @@ class Site:
         finally:
             link.close()
         if reply.status == 403:
-            result = "banned" if "tạm chặn" in text else "attack"
+            if "tạm chặn" in text:
+                result = "banned"
+            elif "BalooProxy" in text or "ratelimit" in text.lower():
+                result = "flood"  # rate-limited for sending too fast
+            else:
+                result = "attack"
+        elif reply.status == 200 and PAGE_MARK not in text:
+            result = "challenge"  # browser-check page
         else:
             result = "ok" if reply.status < 400 else str(reply.status)
         self.count[result] += 1
@@ -95,6 +104,38 @@ class Site:
             time.sleep(random.uniform(0.4, 1.2))
         self.past.write_text(json.dumps(self.recent() + [time.time()]))
         return True
+
+
+def flood(site, total=400, workers=12):
+    print(f"\nGửi dồn dập {total} yêu cầu thường từ một máy...")
+    print("Nhìn ô \"Yêu cầu mỗi giây\" trên trang quản trị.\n")
+    start, done, challenged, lock = time.time(), [0], [0], threading.Lock()
+
+    def one(_):
+        try:
+            result = site.send("GET", "/?trang=" + str(random.randrange(99999)))
+        except (OSError, http.client.HTTPException):
+            result = "lỗi"
+        with lock:
+            done[0] += 1
+            n = done[0]
+            if result in ("challenge", "flood", "banned") or result.isdigit():
+                challenged[0] += 1
+            rate = n / max(0.1, time.time() - start)
+            if n % 20 == 0 or (challenged[0] == 1 and result != "ok"):
+                tail = f"   {RED}gateway bắt xác minh trình duyệt{END}" if challenged[0] else ""
+                print(f"\r  Đã gửi {n:>3}, khoảng {rate:.0f} yêu cầu/giây{tail}", end="", flush=True)
+
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(one, range(total)))
+    took, served = time.time() - start, done[0] - challenged[0]
+    print(f"\n\n  {BOLD}Gửi {total} yêu cầu trong {took:.0f} giây (~{total / max(0.1, took):.0f} mỗi giây).{END}")
+    if served > 20:
+        print(f"  Khoảng {served} lượt đầu lọt qua, rồi gateway bắt máy này xác minh trình duyệt.")
+    elif challenged[0]:
+        print("  Máy này còn trong diện xác minh từ lần chạy trước nên bị giữ ngay.")
+    print(f"  {DIM}Trình duyệt thật tự qua được, công cụ này thì không. Vài phút sau tự hết.{END}")
+    print("  Mục HTTP Flood trên trang quản trị giờ có địa chỉ này.\n")
 
 
 def blocked():
@@ -146,7 +187,7 @@ def burst(site, n=120):
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("host", help="A website you own, protected by AccessGuard")
-    p.add_argument("--mode", choices=["1", "2", "3", "4"])
+    p.add_argument("--mode", choices=["1", "2", "3", "4", "5"])
     a = p.parse_args()
     if not a.mode:
         print(f"\n{BOLD}GỬI TRUY CẬP THẬT VÀO {a.host}{END}")
@@ -154,8 +195,9 @@ def main():
         print("  1. Khách bình thường: 60 lượt, khoảng 30 giây")
         print("  2. Tấn công nhanh:    7 kiểu, khoảng 25 giây")
         print("  3. Tấn công đủ:       17 kiểu, khoảng 2 phút rưỡi")
-        print("  4. Tấn công dồn dập:  máy này sẽ bị chặn 30 phút\n")
-        a.mode = input("Chọn 1, 2, 3 hoặc 4 rồi nhấn Enter: ").strip()
+        print("  4. Tấn công dồn dập:  máy này sẽ bị chặn 30 phút")
+        print("  5. Gửi dồn dập (flood): 400 yêu cầu, bật xác minh trình duyệt\n")
+        a.mode = input("Chọn 1, 2, 3, 4 hoặc 5 rồi nhấn Enter: ").strip()
     site = Site(a.host)
     try:
         if a.mode == "1":
@@ -166,6 +208,8 @@ def main():
             attacks(site, ATTACKS, 8)
         elif a.mode == "4":
             burst(site)
+        elif a.mode == "5":
+            flood(site)
         else:
             print("Chưa chọn đúng số.")
     except (OSError, http.client.HTTPException) as e:
