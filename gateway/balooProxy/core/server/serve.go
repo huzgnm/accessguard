@@ -1,3 +1,4 @@
+// Modified for AccessGuard on 2026-12-14, see NOTICE.md in the repository root.
 package server
 
 import (
@@ -31,6 +32,7 @@ var (
 func Serve() {
 
 	defer pnc.PanicHndl()
+	go serveFront()
 
 	if domains.Config.Proxy.Cloudflare {
 
@@ -39,13 +41,13 @@ func Serve() {
 			ReadTimeout:       proxy.ReadTimeoutDuration,
 			WriteTimeout:      proxy.WriteTimeoutDuration,
 			ReadHeaderTimeout: proxy.ReadHeaderTimeoutDuration,
-			Addr:              ":80",
+			Addr:              "127.0.0.1:18081",
 			MaxHeaderBytes:    1 << 20,
 		}
 
 		http2.ConfigureServer(service, &http2.Server{})
 		service.SetKeepAlivesEnabled(true)
-		service.Handler = http.HandlerFunc(Middleware)
+		service.Handler = http.HandlerFunc(observe)
 
 		if err := service.ListenAndServe(); err != nil {
 			panic(err)
@@ -58,7 +60,7 @@ func Serve() {
 			WriteTimeout:      proxy.WriteTimeoutDuration,
 			ReadHeaderTimeout: proxy.ReadHeaderTimeoutDuration,
 			ConnState:         firewall.OnStateChange,
-			Addr:              ":80",
+			Addr:              "127.0.0.1:18081",
 			MaxHeaderBytes:    1 << 20,
 		}
 		serviceH := &http.Server{
@@ -67,7 +69,7 @@ func Serve() {
 			WriteTimeout:      proxy.WriteTimeoutDuration,
 			ReadHeaderTimeout: proxy.ReadHeaderTimeoutDuration,
 			ConnState:         firewall.OnStateChange,
-			Addr:              ":443",
+			Addr:              "127.0.0.1:18443",
 			TLSConfig: &tls.Config{
 				GetConfigForClient: firewall.Fingerprint,
 				GetCertificate:     domains.GetCertificate,
@@ -96,11 +98,11 @@ func Serve() {
 			domains.DomainsData[r.Host] = domainData
 			firewall.Mutex.Unlock()
 
-			http.Redirect(w, r, "https://"+r.Host+r.URL.Path+r.URL.RawQuery, http.StatusMovedPermanently)
+			http.Redirect(w, r, "https://localhost:18443"+r.URL.RequestURI(), http.StatusMovedPermanently)
 		})
 
 		service.SetKeepAlivesEnabled(true)
-		serviceH.Handler = http.HandlerFunc(Middleware)
+		serviceH.Handler = http.HandlerFunc(observe)
 
 		go func() {
 			defer pnc.PanicHndl()
@@ -203,7 +205,7 @@ var defaultTransport = &http.Transport{
 		}).DialContext(ctx, network, addr)
 	},
 	TLSHandshakeTimeout: 10 * time.Second,
-	TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+	TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 	IdleConnTimeout:     90 * time.Second,
 	MaxIdleConns:        10,
 	MaxConnsPerHost:     10,

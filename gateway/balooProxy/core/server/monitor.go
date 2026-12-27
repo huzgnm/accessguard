@@ -1,3 +1,4 @@
+// Modified for AccessGuard on 2026-12-14, see NOTICE.md in the repository root.
 package server
 
 import (
@@ -48,7 +49,7 @@ func Monitor() {
 	proxy.CurrHourStr = strconv.Itoa(proxy.CurrHour)
 
 	//Responsible for handeling user-commands
-	go commands()
+	// No interactive console in the local lab.
 
 	//Responsible for clearing outdated cache and data
 	go clearProxyCache()

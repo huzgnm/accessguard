@@ -1,3 +1,4 @@
+// Modified for AccessGuard on 2026-12-14, see NOTICE.md in the repository root.
 package config
 
 import (
@@ -7,7 +8,7 @@ import (
 	"goProxy/core/domains"
 	"goProxy/core/utils"
 	"io/ioutil"
-	"net/http"
+	"os"
 	"strings"
 )
 
@@ -100,13 +101,13 @@ func AddDomain() {
 }
 
 func GetFingerprints(url string, target *map[string]string) error {
-	resp, err := http.Get(url)
+	resp, err := os.Open(url)
 	if err != nil {
 		return errors.New("failed to fetch fingerprints: " + err.Error())
 	}
-	defer resp.Body.Close()
+	defer resp.Close()
 
-	body, err := ioutil.ReadAll(resp.Body)
+	body, err := ioutil.ReadAll(resp)
 	if err != nil {
 		return errors.New("failed to fetch fingerprints: " + err.Error())
 	}

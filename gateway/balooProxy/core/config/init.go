@@ -1,3 +1,4 @@
+// Modified for AccessGuard on 2026-12-14, see NOTICE.md in the repository root.
 package config
 
 import (
@@ -8,7 +9,7 @@ import (
 	"goProxy/core/domains"
 	"goProxy/core/firewall"
 	"goProxy/core/proxy"
-	"goProxy/core/server"
+	
 	"goProxy/core/utils"
 	"io/ioutil"
 	"net/http"
@@ -101,9 +102,9 @@ func Load() {
 
 	fmt.Println("Loading Fingerprints ...")
 
-	GetFingerprints("https://raw.githubusercontent.com/41Baloo/balooProxy/main/global/fingerprints/known_fingerprints.json", &firewall.KnownFingerprints)
-	GetFingerprints("https://raw.githubusercontent.com/41Baloo/balooProxy/main/global/fingerprints/bot_fingerprints.json", &firewall.BotFingerprints)
-	GetFingerprints("https://raw.githubusercontent.com/41Baloo/balooProxy/main/global/fingerprints/malicious_fingerprints.json", &firewall.ForbiddenFingerprints)
+	GetFingerprints("fingerprints/known_fingerprints.json", &firewall.KnownFingerprints)
+	GetFingerprints("fingerprints/bot_fingerprints.json", &firewall.BotFingerprints)
+	GetFingerprints("fingerprints/malicious_fingerprints.json", &firewall.ForbiddenFingerprints)
 
 	for i, domain := range domains.Config.Domains {
 		domains.Domains = append(domains.Domains, domain.Name)
@@ -127,7 +128,7 @@ func Load() {
 			Scheme: domain.Scheme,
 			Host:   domain.Backend,
 		})
-		dProxy.Transport = &server.RoundTripper{}
+		dProxy.Transport = http.DefaultTransport
 
 		var cert tls.Certificate = tls.Certificate{}
 		if !proxy.Cloudflare {
@@ -221,7 +222,7 @@ func Load() {
 
 	firewall.Mutex.Unlock()
 
-	vcErr := VersionCheck()
+	var vcErr error // pinned offline build
 	if vcErr != nil {
 		panic("[ " + utils.PrimaryColor("!") + " ] [ " + vcErr.Error() + " ]")
 	}

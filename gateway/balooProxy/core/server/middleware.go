@@ -1,3 +1,4 @@
+// Modified for AccessGuard on 2026-12-14, see NOTICE.md in the repository root.
 package server
 
 import (
@@ -27,7 +28,7 @@ func SendResponse(str string, buffer *bytes.Buffer, writer http.ResponseWriter) 
 	writer.Write(buffer.Bytes())
 }
 
-func Middleware(writer http.ResponseWriter, request *http.Request) {
+func middleware(writer http.ResponseWriter, request *http.Request, decision *string) {
 
 	// defer pnc.PanicHndl() we wont do this during prod, to avoid overhead
 
@@ -70,7 +71,7 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 		ipCountCookie = firewall.AccessIpsCookie[ip]
 		firewall.Mutex.RUnlock()
 	} else {
-		ip = strings.Split(request.RemoteAddr, ":")[0]
+		ip, _, _ = net.SplitHostPort(request.RemoteAddr)
 
 		//Retrieve information about the client
 		firewall.Mutex.RLock()
@@ -83,6 +84,7 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 		//Read-Only IMPORTANT: Must be put in mutex if you add the ability to change indexed fingerprints while program is running
 		browser = firewall.KnownFingerprints[tlsFp]
 		botFp = firewall.BotFingerprints[tlsFp]
+ if behindFront(request) { tlsFp, browser, botFp = "nginx", "nginx", "" }
 	}
 
 	firewall.Mutex.Lock()
@@ -102,19 +104,23 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("baloo-Proxy", "1.5")
 
 	//Start the suspicious level where the stage currently is
-	susLv := domainData.Stage
+	susLv := levelFor(request, domainData.Stage)
 
 	//Ratelimit faster if client repeatedly fails the verification challenge (feel free to play around with the threshhold)
 	if ipCountCookie > proxy.FailChallengeRatelimit {
 		writer.Header().Set("Content-Type", "text/plain")
-		SendResponse("Blocked by BalooProxy.\nYou have been ratelimited. (R1)", buffer, writer)
+		*decision = "block"
+ writer.WriteHeader(http.StatusForbidden)
+ SendResponse("Blocked by BalooProxy.\nYou have been ratelimited. (R1)", buffer, writer)
 		return
 	}
 
 	//Ratelimit spamming Ips (feel free to play around with the threshhold)
-	if ipCount > proxy.IPRatelimit {
+	if ipCount > ceiling() {
 		writer.Header().Set("Content-Type", "text/plain")
-		SendResponse("Blocked by BalooProxy.\nYou have been ratelimited. (R2)", buffer, writer)
+		*decision = "block"
+ writer.WriteHeader(http.StatusForbidden)
+ SendResponse("Blocked by BalooProxy.\nYou have been ratelimited. (R2)", buffer, writer)
 		return
 	}
 
@@ -122,7 +128,9 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 	if browser == "" {
 		if fpCount > proxy.FPRatelimit {
 			writer.Header().Set("Content-Type", "text/plain")
-			SendResponse("Blocked by BalooProxy.\nYou have been ratelimited. (R3)", buffer, writer)
+			*decision = "block"
+ writer.WriteHeader(http.StatusForbidden)
+ SendResponse("Blocked by BalooProxy.\nYou have been ratelimited. (R3)", buffer, writer)
 			return
 		}
 
@@ -135,7 +143,9 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 	forbiddenFp := firewall.ForbiddenFingerprints[tlsFp]
 	if forbiddenFp != "" {
 		writer.Header().Set("Content-Type", "text/plain")
-		SendResponse("Blocked by BalooProxy.\nYour browser "+forbiddenFp+" is not allowed.", buffer, writer)
+		*decision = "block"
+ writer.WriteHeader(http.StatusForbidden)
+ SendResponse("Blocked by BalooProxy.\nYour browser "+forbiddenFp+" is not allowed.", buffer, writer)
 		return
 	}
 
@@ -198,7 +208,9 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 			encryptedIP = utils.Encrypt(accessKey, proxy.CaptchaOTP)
 		default:
 			writer.Header().Set("Content-Type", "text/plain")
-			SendResponse("Blocked by BalooProxy.\nSuspicious request of level "+susLvStr+" (base "+strconv.Itoa(domainData.Stage)+")", buffer, writer)
+			*decision = "block"
+ writer.WriteHeader(http.StatusForbidden)
+ SendResponse("Blocked by BalooProxy.\nSuspicious request of level "+susLvStr+" (base "+strconv.Itoa(domainData.Stage)+")", buffer, writer)
 			return
 		}
 		firewall.CacheIps.Store(accessKey+susLvStr, encryptedIP)
@@ -214,7 +226,7 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 	if !strings.Contains(request.Header.Get("Cookie"), "__bProxy_v="+encryptedIP) {
 
 		firewall.Mutex.Lock()
-		firewall.WindowAccessIpsCookie[proxy.Last10SecondTimestamp][ip]++
+		if susLv > 0 { firewall.WindowAccessIpsCookie[proxy.Last10SecondTimestamp][ip]++ }
 		firewall.Mutex.Unlock()
 
 		//Respond with verification challenge if client didnt provide correct result/none
@@ -297,7 +309,9 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 			return
 		default:
 			writer.Header().Set("Content-Type", "text/plain")
-			SendResponse("Blocked by BalooProxy.\nSuspicious request of level "+susLvStr, buffer, writer)
+			*decision = "block"
+ writer.WriteHeader(http.StatusForbidden)
+ SendResponse("Blocked by BalooProxy.\nSuspicious request of level "+susLvStr, buffer, writer)
 			return
 		}
 	}
@@ -311,7 +325,7 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 		BotFP:     botFp,
 		TLSFP:     tlsFp,
 		Useragent: reqUa,
-		Path:      request.RequestURI,
+		Path:      request.URL.Path,
 	}, domainName)
 
 	domainData = domains.DomainsData[domainName]
@@ -360,5 +374,6 @@ func Middleware(writer http.ResponseWriter, request *http.Request) {
 	request.Header.Add("proxy-tls-fp", tlsFp)
 	request.Header.Add("proxy-tls-name", browser+botFp)
 
-	domainSettings.DomainProxy.ServeHTTP(writer, request)
+	*decision = "allow"
+ domainSettings.DomainProxy.ServeHTTP(writer, request)
 }
